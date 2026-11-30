@@ -15,10 +15,12 @@ improvements:
 # breaking: []
 # upgrade_notes: []
 # known_issues: []
-# docs: []
 # dependencies:
 #   - name: component
 #     from: "1.0"
 #     to: "1.1"
 #     changelog_url: "https://..."
 #     notes: "..."
+
+docs:
+  - "В описании модуля названо решение Unified snapshots (универсальные снимки), которое образуют модули `storage-foundation` и `state-snapshotter`, и есть ссылка на его описание в документации `state-snapshotter`. У страницы появились ключевые слова для поиска по снимкам и резервному копированию."

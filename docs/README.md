@@ -1,6 +1,10 @@
 ---
 title: "Module storage-foundation"
 description: "Enables snapshots, volume cloning, and HTTP-based volume data transfer for compatible CSI drivers in a Kubernetes cluster."
+search: "Unified snapshots, universal snapshots, namespace snapshots, backup, backup system, snapshot"
+relatedLinks:
+  - title: "Unified snapshots"
+    url: /modules/state-snapshotter/#unified-snapshots
 ---
 
 The module provides common storage capabilities for compatible CSI drivers in a Kubernetes cluster: volume snapshots and
@@ -13,7 +17,8 @@ The module is related to three other Deckhouse Platform modules:
   function, and both modules can stay enabled at the same time. The same volume is exported through only one of
   them.
 - `state-snapshotter` depends on the `storage-foundation` module. When it creates a namespace snapshot, it captures and
-  restores volumes through this module.
+  restores volumes through this module. Together, the two modules make up the
+  [Unified snapshots](/modules/state-snapshotter/#unified-snapshots) solution.
 
 Deckhouse Platform modules that support snapshots:
 
