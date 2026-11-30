@@ -4,9 +4,8 @@ date: "2026-xx-xx"
 summary: ""
 highlights: []
 
-
-
-
+improvements:
+  - "`snapshot-controller` отдаёт метрики по HTTPS на порту 8080 (`https-metrics`) и сам проверяет каждый запрос Prometheus теми же TokenReview и SubjectAccessReview на `deployments/prometheus-metrics`, вместо контейнера `kube-rbac-proxy`, поэтому в каждом его поде на один контейнер меньше. PodMonitor, метрики и права доступа не меняются. При обновлении модуля поды `snapshot-controller` перезапускаются."
 
 # Необязательные разделы — пустые не оставлять, а удалять.
 # new_features: []

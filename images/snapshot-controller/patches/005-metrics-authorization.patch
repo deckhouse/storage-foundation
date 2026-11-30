@@ -1,0 +1,310 @@
+diff --git a/cmd/snapshot-controller/main.go b/cmd/snapshot-controller/main.go
+index 2be09d0..0c591ee 100644
+--- a/cmd/snapshot-controller/main.go
++++ b/cmd/snapshot-controller/main.go
+@@ -317,7 +317,11 @@ func main() {
+ 		if err != nil {
+ 			klog.Fatalf("failed to listen on address[%s], error[%v]", *httpEndpoint, err)
+ 		}
+-		srv := &http.Server{Addr: l.Addr().String(), Handler: mux}
++		l, handler, err := secureMetricsEndpoint(l, mux, config, *metricsPath)
++		if err != nil {
++			klog.Fatalf("failed to secure the endpoint at %s: %v", *httpEndpoint, err)
++		}
++		srv := &http.Server{Addr: l.Addr().String(), Handler: handler}
+ 		go func() {
+ 			defer wg.Done()
+ 			if err := srv.Serve(l); err != http.ErrServerClosed {
+diff --git a/cmd/snapshot-controller/metrics_auth.go b/cmd/snapshot-controller/metrics_auth.go
+new file mode 100644
+index 0000000..239c19b
+--- /dev/null
++++ b/cmd/snapshot-controller/metrics_auth.go
+@@ -0,0 +1,88 @@
++/*
++Copyright 2026 Flant JSC
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package main
++
++import (
++	"crypto/tls"
++	"fmt"
++	"net"
++	"net/http"
++	"os"
++
++	kuberbacauth "github.com/deckhouse/deckhouse/pkg/kube-rbac-auth"
++	"k8s.io/client-go/kubernetes"
++	"k8s.io/client-go/rest"
++	certutil "k8s.io/client-go/util/cert"
++)
++
++const (
++	metricsAuthorizationNamespaceEnv  = "METRICS_AUTHORIZATION_NAMESPACE"
++	metricsAuthorizationDeploymentEnv = "METRICS_AUTHORIZATION_DEPLOYMENT"
++)
++
++func secureMetricsEndpoint(l net.Listener, h http.Handler, config *rest.Config, metricsPath string) (net.Listener, http.Handler, error) {
++	namespace, deployment := os.Getenv(metricsAuthorizationNamespaceEnv), os.Getenv(metricsAuthorizationDeploymentEnv)
++	if namespace == "" || deployment == "" {
++		return l, h, nil
++	}
++
++	client, err := kubernetes.NewForConfig(rest.CopyConfig(config))
++	if err != nil {
++		return nil, nil, fmt.Errorf("create the metrics authorization client: %w", err)
++	}
++	handler, err := authorizeMetrics(client, h, namespace, deployment, metricsPath)
++	if err != nil {
++		return nil, nil, err
++	}
++	cert, err := selfSignedCertificate()
++	if err != nil {
++		return nil, nil, err
++	}
++	return tls.NewListener(l, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}), handler, nil
++}
++
++func authorizeMetrics(client kuberbacauth.Client, h http.Handler, namespace, deployment, metricsPath string) (http.Handler, error) {
++	auth, err := kuberbacauth.New(client, kuberbacauth.Config{
++		Rules: []kuberbacauth.Rule{{
++			Path: metricsPath,
++			ResourceAttributes: kuberbacauth.ResourceAttributes{
++				Namespace:   namespace,
++				APIGroup:    "apps",
++				APIVersion:  "v1",
++				Resource:    "deployments",
++				Subresource: "prometheus-metrics",
++				Name:        deployment,
++			},
++		}},
++	})
++	if err != nil {
++		return nil, fmt.Errorf("configure the metrics authorization: %w", err)
++	}
++	return auth.Handler(h), nil
++}
++
++func selfSignedCertificate() (tls.Certificate, error) {
++	host, err := os.Hostname()
++	if err != nil {
++		return tls.Certificate{}, fmt.Errorf("get the hostname for the metrics certificate: %w", err)
++	}
++	certPEM, keyPEM, err := certutil.GenerateSelfSignedCertKey(host, nil, nil)
++	if err != nil {
++		return tls.Certificate{}, fmt.Errorf("generate the metrics certificate: %w", err)
++	}
++	return tls.X509KeyPair(certPEM, keyPEM)
++}
+diff --git a/cmd/snapshot-controller/metrics_auth_test.go b/cmd/snapshot-controller/metrics_auth_test.go
+new file mode 100644
+index 0000000..74fd33d
+--- /dev/null
++++ b/cmd/snapshot-controller/metrics_auth_test.go
+@@ -0,0 +1,168 @@
++/*
++Copyright 2026 Flant JSC
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package main
++
++import (
++	"crypto/tls"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	authenticationv1 "k8s.io/api/authentication/v1"
++	authorizationv1 "k8s.io/api/authorization/v1"
++	"k8s.io/apimachinery/pkg/runtime"
++	"k8s.io/client-go/kubernetes/fake"
++	"k8s.io/client-go/rest"
++	k8stesting "k8s.io/client-go/testing"
++)
++
++const (
++	prometheusToken = "prometheus-token"
++	otherToken      = "other-token"
++	prometheusUser  = "system:serviceaccount:d8-monitoring:prometheus"
++)
++
++func fakeReviews(t *testing.T) *fake.Clientset {
++	c := fake.NewClientset()
++	c.PrependReactor("create", "tokenreviews", func(a k8stesting.Action) (bool, runtime.Object, error) {
++		tr := a.(k8stesting.CreateAction).GetObject().(*authenticationv1.TokenReview).DeepCopy()
++		switch tr.Spec.Token {
++		case prometheusToken:
++			tr.Status.Authenticated = true
++			tr.Status.User = authenticationv1.UserInfo{Username: prometheusUser}
++		case otherToken:
++			tr.Status.Authenticated = true
++			tr.Status.User = authenticationv1.UserInfo{Username: "system:serviceaccount:default:default"}
++		}
++		return true, tr, nil
++	})
++	c.PrependReactor("create", "subjectaccessreviews", func(a k8stesting.Action) (bool, runtime.Object, error) {
++		sar := a.(k8stesting.CreateAction).GetObject().(*authorizationv1.SubjectAccessReview).DeepCopy()
++		want := authorizationv1.ResourceAttributes{
++			Namespace:   "d8-storage-foundation",
++			Verb:        "get",
++			Group:       "apps",
++			Version:     "v1",
++			Resource:    "deployments",
++			Subresource: "prometheus-metrics",
++			Name:        "snapshot-controller",
++		}
++		if sar.Spec.ResourceAttributes == nil || *sar.Spec.ResourceAttributes != want {
++			t.Errorf("SubjectAccessReview attributes %+v, want %+v", sar.Spec.ResourceAttributes, want)
++		}
++		sar.Status.Allowed = sar.Spec.User == prometheusUser
++		return true, sar, nil
++	})
++	return c
++}
++
++func metricsHandler() http.Handler {
++	mux := http.NewServeMux()
++	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("metrics")) })
++	mux.HandleFunc("/healthz/leader-election", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
++	return mux
++}
++
++func TestAuthorizeMetrics(t *testing.T) {
++	h, err := authorizeMetrics(fakeReviews(t), metricsHandler(), "d8-storage-foundation", "snapshot-controller", "/metrics")
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, tc := range []struct {
++		name, path, token string
++		want              int
++	}{
++		{"no token", "/metrics", "", http.StatusUnauthorized},
++		{"unknown token", "/metrics", "bogus", http.StatusUnauthorized},
++		{"token without the right", "/metrics", otherToken, http.StatusForbidden},
++		{"prometheus token", "/metrics", prometheusToken, http.StatusOK},
++		{"path outside the rule", "/healthz/leader-election", prometheusToken, http.StatusNotFound},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
++			if tc.token != "" {
++				req.Header.Set("Authorization", "Bearer "+tc.token)
++			}
++			rec := httptest.NewRecorder()
++			h.ServeHTTP(rec, req)
++			if rec.Code != tc.want {
++				t.Fatalf("status %d, want %d", rec.Code, tc.want)
++			}
++		})
++	}
++}
++
++func TestSecureMetricsEndpointWithoutAuthorizationServesPlainHTTP(t *testing.T) {
++	t.Setenv(metricsAuthorizationNamespaceEnv, "")
++	t.Setenv(metricsAuthorizationDeploymentEnv, "")
++	l, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	l, h, err := secureMetricsEndpoint(l, metricsHandler(), &rest.Config{Host: "https://127.0.0.1:1"}, "/metrics")
++	if err != nil {
++		t.Fatal(err)
++	}
++	srv := &http.Server{Handler: h}
++	go func() { _ = srv.Serve(l) }()
++	defer srv.Close()
++
++	resp, err := http.Get("http://" + l.Addr().String() + "/metrics")
++	if err != nil {
++		t.Fatal(err)
++	}
++	resp.Body.Close()
++	if resp.StatusCode != http.StatusOK {
++		t.Fatalf("status %d, want %d", resp.StatusCode, http.StatusOK)
++	}
++}
++
++func TestSecureMetricsEndpointServesTLSAndRejectsAnonymous(t *testing.T) {
++	t.Setenv(metricsAuthorizationNamespaceEnv, "d8-storage-foundation")
++	t.Setenv(metricsAuthorizationDeploymentEnv, "snapshot-controller")
++	l, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	l, h, err := secureMetricsEndpoint(l, metricsHandler(), &rest.Config{Host: "https://127.0.0.1:1"}, "/metrics")
++	if err != nil {
++		t.Fatal(err)
++	}
++	srv := &http.Server{Handler: h}
++	go func() { _ = srv.Serve(l) }()
++	defer srv.Close()
++
++	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
++	resp, err := client.Get("https://" + l.Addr().String() + "/metrics")
++	if err != nil {
++		t.Fatal(err)
++	}
++	resp.Body.Close()
++	if resp.StatusCode != http.StatusUnauthorized {
++		t.Fatalf("status %d, want %d", resp.StatusCode, http.StatusUnauthorized)
++	}
++
++	plain, err := http.Get("http://" + l.Addr().String() + "/metrics")
++	if err != nil {
++		t.Fatal(err)
++	}
++	plain.Body.Close()
++	if plain.StatusCode != http.StatusBadRequest {
++		t.Fatalf("plain HTTP status %d, want %d", plain.StatusCode, http.StatusBadRequest)
++	}
++}
+diff --git a/go.mod b/go.mod
+index eda3503..00fcb47 100644
+--- a/go.mod
++++ b/go.mod
+@@ -4,6 +4,7 @@ go 1.26.0
+ 
+ require (
+ 	github.com/container-storage-interface/spec v1.12.0
++	github.com/deckhouse/deckhouse/pkg/kube-rbac-auth v0.1.0
+ 	github.com/evanphx/json-patch v5.9.11+incompatible
+ 	github.com/fsnotify/fsnotify v1.10.1
+ 	github.com/golang/mock v1.6.0
+diff --git a/go.sum b/go.sum
+index 0f57539..2c66d07 100644
+--- a/go.sum
++++ b/go.sum
+@@ -23,6 +23,8 @@ github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSs
+ github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
+ github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1VwoXQT9A3Wy9MM3WgvqSxFWenqJduM=
+ github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
++github.com/deckhouse/deckhouse/pkg/kube-rbac-auth v0.1.0 h1:XwExvcMjYzabmPAaCL9lHjBL/XO3T2iTFykkWYEhkRA=
++github.com/deckhouse/deckhouse/pkg/kube-rbac-auth v0.1.0/go.mod h1:YvqCv+IRmknS8YOF9mW+h7JfgowH8w1p8t9ZAkZ2JiE=
+ github.com/dustin/go-humanize v1.0.1 h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkpeCY=
+ github.com/dustin/go-humanize v1.0.1/go.mod h1:Mu1zIs6XwVuF/gI1OepvI0qD18qycQx+mFykh5fBlto=
+ github.com/emicklei/go-restful/v3 v3.13.0 h1:C4Bl2xDndpU6nJ4bc1jXd+uTmYPVUwkD6bFY/oTyCes=

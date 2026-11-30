@@ -4,9 +4,8 @@ date: "2026-xx-xx"
 summary: ""
 highlights: []
 
-
-
-
+improvements:
+  - "`snapshot-controller` serves its metrics over HTTPS on port 8080 (`https-metrics`) and checks each scrape itself, with the same TokenReview and SubjectAccessReview on `deployments/prometheus-metrics`, instead of a `kube-rbac-proxy` container, so each of its Pods runs one container less. The PodMonitor, the metrics and the access rules stay the same. The `snapshot-controller` Pods are restarted when the module is updated."
 
 # Optional sections — delete rather than leave empty.
 # new_features: []
