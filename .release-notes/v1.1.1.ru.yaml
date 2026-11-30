@@ -1,0 +1,16 @@
+date: "2026-11-26"
+
+summary: "Метрики `VolumeCaptureRequest` контроллера получили метку `namespace`."
+
+highlights:
+  - "Метрики `storage_foundation_vcr_objects`, `storage_foundation_vcr_pending_objects`, `storage_foundation_vcr_created_total` и `storage_foundation_vcr_duration_seconds` получили метку `namespace` запроса, поэтому запросы можно считать по пространствам имён."
+
+improvements:
+  - "Метрики контроллера `storage_foundation_vcr_objects`, `storage_foundation_vcr_pending_objects`, `storage_foundation_vcr_created_total` и `storage_foundation_vcr_duration_seconds` получили новую метку `namespace` — пространство имён `VolumeCaptureRequest`. Ряды `storage_foundation_vcr_created_total` и `storage_foundation_vcr_duration_seconds` для пространства имён удаляются вместе с ним."
+  - "`snapshot-controller` отдаёт метрики по HTTPS на порту 8080 (`https-metrics`) и сам проверяет каждый запрос Prometheus теми же TokenReview и SubjectAccessReview на `deployments/prometheus-metrics`, вместо контейнера `kube-rbac-proxy`, поэтому в каждом его поде на один контейнер меньше. PodMonitor, метрики и права доступа не меняются. При обновлении модуля поды `snapshot-controller` перезапускаются."
+
+upgrade_notes:
+  - "Дашборды и правила по этим метрикам теперь получают отдельный ряд на каждое пространство имён; чтобы сохранить прежние значения по кластеру, агрегируйте их с `sum without (namespace)`."
+
+docs:
+  - "В описании модуля названо решение Unified snapshots (универсальные снимки), которое образуют модули `storage-foundation` и `state-snapshotter`, и есть ссылка на его описание в документации `state-snapshotter`. У страницы появились ключевые слова для поиска по снимкам и резервному копированию."

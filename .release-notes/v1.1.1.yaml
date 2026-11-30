@@ -1,0 +1,16 @@
+date: "2026-11-26"
+
+summary: "The `VolumeCaptureRequest` metrics of the controller carry the `namespace` label."
+
+highlights:
+  - "`storage_foundation_vcr_objects`, `storage_foundation_vcr_pending_objects`, `storage_foundation_vcr_created_total` and `storage_foundation_vcr_duration_seconds` carry the `namespace` label of the request, so requests can be counted per namespace."
+
+improvements:
+  - "The `storage_foundation_vcr_objects`, `storage_foundation_vcr_pending_objects`, `storage_foundation_vcr_created_total` and `storage_foundation_vcr_duration_seconds` metrics of the controller carry the new `namespace` label, the namespace of the `VolumeCaptureRequest`. The series of `storage_foundation_vcr_created_total` and `storage_foundation_vcr_duration_seconds` for a namespace are dropped when the namespace is deleted."
+  - "`snapshot-controller` serves its metrics over HTTPS on port 8080 (`https-metrics`) and checks each scrape itself, with the same TokenReview and SubjectAccessReview on `deployments/prometheus-metrics`, instead of a `kube-rbac-proxy` container, so each of its Pods runs one container less. The PodMonitor, the metrics and the access rules stay the same. The `snapshot-controller` Pods are restarted when the module is updated."
+
+upgrade_notes:
+  - "Dashboards and rules over these metrics now get one series per namespace; aggregate with `sum without (namespace)` to keep the previous per-cluster figures."
+
+docs:
+  - "The module overview names the Unified snapshots solution that the `storage-foundation` and `state-snapshotter` modules make up and links to its description in the `state-snapshotter` documentation. The page gets search keywords for snapshots and backup."
