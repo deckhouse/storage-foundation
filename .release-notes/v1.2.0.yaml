@@ -1,0 +1,20 @@
+date: "2026-11-30"
+
+summary: "storage-foundation adds the `KernelTrustedCA` resource and a shared kernel TLS handshake service (`tlshd`) that storage modules can hand over to it instead of running their own."
+
+highlights:
+  - "The cluster-scoped `KernelTrustedCA` resource adds public CA certificates to one trust bundle shared by the kernel TLS handshakes of all storage modules. Only `ClusterAdmin` and above can create, change or delete it."
+  - "The module can run one `tlshd` per Linux node. It stays passive and starts no `tlshd` while csi-nfs owns the service, which is the case for every csi-nfs release so far."
+
+new_features:
+  - "`KernelTrustedCA` (`storage-foundation.deckhouse.io/v1alpha1`) takes PEM certificates in `spec.ca`: CA certificates or self-signed trust anchors. A malformed, expired, not yet valid or non-self-signed leaf certificate makes the whole object invalid. An object enters the bundle only while its `Ready` condition is `True` for its current generation, and its certificates leave the bundle when it is deleted."
+  - "Once a storage module hands the handshake service over and at least one `KernelTrustedCA` is `Ready`, the `tlshd` DaemonSet in `d8-storage-foundation` runs one `tlshd` in the host network of every Linux node. `tlshd` is not restarted when the bundle or a client identity changes: every new handshake reads the files the node has at that moment."
+  - "The `TLSHandshakeReady` condition of the `storage-foundation` Module is `True` with the reason `Active` once every target node has applied the current bundle, reports `Passive` while another module owns `tlshd`, and `UnsupportedNodes` while a node lacks the kernel TLS handshake support. Such nodes get the `storage.deckhouse.io/tls-handshake=unsupported` label."
+  - "The `StorageFoundationTLSHandshakeServiceUnavailable` alert fires when `tlshd` on a node has not applied the current bundle or has stopped for 5 minutes."
+
+upgrade_notes:
+  - "The module stops, disables and masks the `tlshd.service` systemd unit on every node through a `NodeGroupConfiguration`, also in clusters without csi-nfs. A `tlshd` started on a node outside Deckhouse no longer serves handshakes; csi-nfs already did the same in clusters where it is enabled."
+  - "A new `tls-handshake-controller` Deployment appears in `d8-storage-foundation`. Nothing else changes for csi-nfs: its TLS and mTLS mounts keep using the `tlshd` of csi-nfs until a csi-nfs release hands the service over to storage-foundation."
+
+docs:
+  - "The module documentation describes the kernel TLS handshake service, the `KernelTrustedCA` resource and how to diagnose the service."
