@@ -4,6 +4,26 @@ weight: 50
 description: "HTTP client authentication, manual permissions, and volume export and import API protocols."
 ---
 
+## Diagnosing the kernel TLS handshake service
+
+Check the module condition, trusted CA objects, node workload, and unsupported-node labels:
+
+```bash
+d8 k get module storage-foundation -o jsonpath='{range .status.conditions[?(@.type=="TLSHandshakeReady")]}{.status}{" "}{.reason}{" "}{.message}{"\n"}{end}'
+d8 k get kerneltrustedcas
+d8 k -n d8-storage-foundation get daemonset tlshd
+d8 k get nodes -l storage.deckhouse.io/tls-handshake=unsupported
+```
+
+`Active` means that every target node has acknowledged the current runtime checksum. `Passive` is expected while an
+older `csi-nfs` release remains the desired owner during migration. `UnsupportedNodes` means that at least one target
+node lacks the required kernel TLS handshake support. Do not start another host-network `tlshd`: the kernel may send a
+handshake request to either process, which makes certificate selection nondeterministic.
+
+During an upgrade, keep the compatibility order documented by the consumer module. For `csi-nfs`, install its bridge
+release before transferring ownership to `storage-foundation`; roll back the ownership release before removing the
+bridge. Existing mounts do not require `tlshd`, but every new TLS or mTLS mount does.
+
 ## HTTP client authentication
 
 To transfer data over HTTP, first create a DataExport or DataImport in the user's namespace as described in

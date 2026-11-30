@@ -37,6 +37,14 @@ rules:
   - list
   - watch
 - apiGroups:
+  - storage-foundation.deckhouse.io
+  resources:
+  - kerneltrustedcas
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - snapshot.storage.k8s.io
   resources:
   - volumesnapshotcontents
@@ -74,6 +82,14 @@ rules:
   resources:
   - volumesnapshotclasses
   - volumesnapshotcontents
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - storage-foundation.deckhouse.io
+  resources:
+  - kerneltrustedcas
   verbs:
   - get
   - list

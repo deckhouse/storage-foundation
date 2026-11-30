@@ -4,6 +4,26 @@ weight: 50
 description: "Аутентификация HTTP-клиента, ручная настройка прав и протоколы экспорта и импорта данных томов."
 ---
 
+## Диагностика сервиса рукопожатий kernel TLS
+
+Проверьте условие модуля, объекты доверенных CA, узловой workload и метки неподдерживаемых узлов:
+
+```bash
+d8 k get module storage-foundation -o jsonpath='{range .status.conditions[?(@.type=="TLSHandshakeReady")]}{.status}{" "}{.reason}{" "}{.message}{"\n"}{end}'
+d8 k get kerneltrustedcas
+d8 k -n d8-storage-foundation get daemonset tlshd
+d8 k get nodes -l storage.deckhouse.io/tls-handshake=unsupported
+```
+
+Причина `Active` означает, что все целевые узлы подтвердили применение текущего runtime checksum. Состояние `Passive`
+ожидаемо, пока во время миграции владельцем остаётся предыдущая версия `csi-nfs`. Причина `UnsupportedNodes` означает,
+что хотя бы на одном целевом узле ядро не поддерживает требуемый TLS handshake service. Не запускайте дополнительный
+`tlshd` в host network: ядро может передать запрос любому процессу, и выбор сертификата станет недетерминированным.
+
+При обновлении соблюдайте порядок совместимости из документации модуля-потребителя. Для `csi-nfs` сначала установите
+bridge-релиз, затем передайте владение `storage-foundation`; при откате сначала верните release владения, а затем
+удаляйте bridge. Для существующих mounts `tlshd` не требуется, но он нужен для каждого нового TLS- или mTLS-mount.
+
 ## Аутентификация HTTP-клиента
 
 Для передачи данных по HTTP сначала создайте DataExport или DataImport в пользовательском неймспейсе

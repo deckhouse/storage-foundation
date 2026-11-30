@@ -6,6 +6,14 @@ properties:
     type: object
     default: {}
     properties:
+      hasReadyCA:
+        type: boolean
+        default: false
+        description: "Whether at least one KernelTrustedCA has a current Ready status."
+      hasActiveTLSHandshakeOwner:
+        type: boolean
+        default: false
+        description: "Whether the handover contract permits storage-foundation to run tlshd."
       controllerMetricsPort:
         type: integer
         default: 8080

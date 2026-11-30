@@ -1,0 +1,85 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tls-handshake-controller
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "tls-handshake-controller")) | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tls-handshake-controller
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "tls-handshake-controller")) | nindent 2 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["tlshd-runtime"]
+    verbs: ["get", "update", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["tls-handshake-controller.storage-foundation.deckhouse.io"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tls-handshake-controller
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "tls-handshake-controller")) | nindent 2 }}
+subjects:
+  - kind: ServiceAccount
+    name: tls-handshake-controller
+    namespace: d8-{{ .Chart.Name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tls-handshake-controller
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: d8:{{ .Chart.Name }}:tls-handshake-controller
+  {{- include "helm_lib_module_labels" (list . (dict "app" "tls-handshake-controller")) | nindent 2 }}
+rules:
+  - apiGroups: ["storage-foundation.deckhouse.io"]
+    resources: ["kerneltrustedcas"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["storage-foundation.deckhouse.io"]
+    resources: ["kerneltrustedcas/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["deckhouse.io"]
+    resources: ["modules"]
+    resourceNames: ["storage-foundation", "csi-nfs"]
+    verbs: ["get"]
+  - apiGroups: ["deckhouse.io"]
+    resources: ["modules/status"]
+    resourceNames: ["storage-foundation"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: d8:{{ .Chart.Name }}:tls-handshake-controller
+  {{- include "helm_lib_module_labels" (list . (dict "app" "tls-handshake-controller")) | nindent 2 }}
+subjects:
+  - kind: ServiceAccount
+    name: tls-handshake-controller
+    namespace: d8-{{ .Chart.Name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: d8:{{ .Chart.Name }}:tls-handshake-controller

@@ -1,0 +1,17 @@
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: NodeGroupConfiguration
+metadata:
+  name: storage-foundation-tlshd-masked.sh
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  weight: 98
+  nodeGroups: ["*"]
+  bundles: ["ubuntu-lts", "debian", "astra", "centos", "redos", "altlinux"]
+  content: |
+    systemctl --version >/dev/null 2>&1 || exit 0
+    systemctl list-unit-files tlshd.service >/dev/null 2>&1 || exit 0
+    bb-log-info "Stopping and masking host tlshd.service; storage-foundation owns the kernel TLS handshake service"
+    systemctl stop tlshd.service
+    systemctl disable tlshd.service 2>/dev/null || true
+    systemctl mask tlshd.service

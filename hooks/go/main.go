@@ -25,6 +25,7 @@ import (
 	_ "github.com/deckhouse/storage-foundation/hooks/go/040-vrr-provisioner-rbac"
 	_ "github.com/deckhouse/storage-foundation/hooks/go/050-aggregation-api-certs"
 	_ "github.com/deckhouse/storage-foundation/hooks/go/060-grants-crd-fields"
+	_ "github.com/deckhouse/storage-foundation/hooks/go/060-tls-handshake-ready"
 )
 
 func main() {

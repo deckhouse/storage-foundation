@@ -45,6 +45,8 @@ The module provides the following storage operations:
 - Exporting PersistentVolumeClaim, VolumeSnapshot, VirtualDisk, and VirtualDiskSnapshot data over HTTP
 - Importing data over HTTP into a new PersistentVolumeClaim or into a durable snapshot artifact
 - Resuming partial data transfers by using HTTP range and offset mechanisms
+- Providing one node-wide kernel TLS handshake service for storage modules and aggregating their trusted certificate
+  authorities
 
 ## How the module works
 
@@ -81,6 +83,26 @@ later) work with the `storage-foundation` module through the `storage-foundation
 cluster serves it and the user is authorized to read its objects in the target namespace. Otherwise, they work with
 the `storage-volume-data-manager` module through the `storage.deckhouse.io` group. The `d8 snapshot` commands work
 only with the `storage-foundation` module.
+
+### Kernel TLS handshake service
+
+The module runs a single `tlshd` process in the host network namespace of every supported Linux node. Storage modules
+publish their public trust anchors as cluster-scoped `KernelTrustedCA` objects. The module validates and
+deduplicates the certificates and builds one storage trust bundle. `tlshd` is not restarted when the bundle changes:
+every new handshake reads the bundle the node has at that moment, so new TLS and mTLS connections keep working while
+the bundle is updated.
+
+The trust bundle is shared by all storage consumers. Trusting a CA therefore makes its certificates acceptable to the
+kernel TLS handshakes of every integrated storage module. Consumer protocols remain responsible for peer identity and
+authorization checks.
+
+Any CA in the bundle can issue a certificate for any name, and every node accepts it: a trusted CA can impersonate the
+peers of every storage module, not only those it was added for. For this reason only cluster administrators
+(`ClusterAdmin` and above) can create, change, or delete `KernelTrustedCA` objects; other roles can only read them.
+
+The `TLSHandshakeReady` condition of the `storage-foundation` Module becomes `True` only after all target nodes have
+applied the current bundle. A node whose kernel lacks the TLS handshake service is marked with the
+`storage.deckhouse.io/tls-handshake=unsupported` label and keeps this condition from becoming ready.
 
 ## Limitations
 

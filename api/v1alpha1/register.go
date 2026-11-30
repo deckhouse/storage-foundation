@@ -48,6 +48,8 @@ func AddKnownTypes(scheme *runtime.Scheme) error {
 		&DataExportList{},
 		&DataImport{},
 		&DataImportList{},
+		&KernelTrustedCA{},
+		&KernelTrustedCAList{},
 	)
 	metav1.AddToGroupVersion(scheme, GroupVersion)
 	return nil

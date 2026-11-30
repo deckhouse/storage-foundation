@@ -1,0 +1,63 @@
+{{- if and .Values.storageFoundation.internal.hasReadyCA .Values.storageFoundation.internal.hasActiveTLSHandshakeOwner }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tlshd
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "tlshd")) | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tlshd
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "tlshd")) | nindent 2 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["tlshd-runtime"]
+    verbs: ["get", "watch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tlshd
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "tlshd")) | nindent 2 }}
+subjects:
+  - kind: ServiceAccount
+    name: tlshd
+    namespace: d8-{{ .Chart.Name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tlshd
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: d8:{{ .Chart.Name }}:tlshd
+  {{- include "helm_lib_module_labels" (list . (dict "app" "tlshd")) | nindent 2 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: d8:{{ .Chart.Name }}:tlshd
+  {{- include "helm_lib_module_labels" (list . (dict "app" "tlshd")) | nindent 2 }}
+subjects:
+  - kind: ServiceAccount
+    name: tlshd
+    namespace: d8-{{ .Chart.Name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: d8:{{ .Chart.Name }}:tlshd
+{{- end }}

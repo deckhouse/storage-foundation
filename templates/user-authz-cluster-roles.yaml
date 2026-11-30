@@ -14,6 +14,7 @@ rules:
   - volumerestorerequests
   - dataexports
   - dataimports
+  - kerneltrustedcas
   verbs:
   - get
   - list
@@ -104,6 +105,16 @@ rules:
   - snapshot.storage.k8s.io
   resources:
   - volumesnapshotcontents
+  verbs:
+  - create
+  - delete
+  - deletecollection
+  - patch
+  - update
+- apiGroups:
+  - storage-foundation.deckhouse.io
+  resources:
+  - kerneltrustedcas
   verbs:
   - create
   - delete

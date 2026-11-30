@@ -127,7 +127,7 @@ echo "Installing the CRDs into crds and crds/internal"
 for rendered in "${rendered_files[@]}"; do
     name=$(basename "${rendered}")
     case "${name}" in
-    storage-foundation.deckhouse.io_dataexports.yaml | storage-foundation.deckhouse.io_dataimports.yaml)
+    storage-foundation.deckhouse.io_dataexports.yaml | storage-foundation.deckhouse.io_dataimports.yaml | storage-foundation.deckhouse.io_kerneltrustedcas.yaml)
         dest="${root_dir}/crds" ;;
     *) dest="${root_dir}/crds/internal" ;;
     esac

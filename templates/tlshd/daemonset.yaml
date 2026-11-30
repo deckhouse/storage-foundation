@@ -1,0 +1,112 @@
+{{- if and .Values.storageFoundation.internal.hasReadyCA .Values.storageFoundation.internal.hasActiveTLSHandshakeOwner }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: tlshd
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "tlshd")) | nindent 2 }}
+spec:
+  selector:
+    matchLabels:
+      app: tlshd
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app: tlshd
+      annotations:
+        prometheus.deckhouse.io/port: "14219"
+        prometheus.deckhouse.io/path: "/metrics"
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      serviceAccountName: tlshd
+      automountServiceAccountToken: true
+      imagePullSecrets:
+        - name: {{ .Chart.Name }}-module-registry
+      {{- include "helm_lib_priority_class" (tuple . "cluster-medium") | nindent 6 }}
+      nodeSelector:
+        kubernetes.io/os: linux
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: tlshd
+          image: {{ include "helm_lib_module_image" (list . "tlshd") }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: true
+            readOnlyRootFilesystem: true
+            runAsUser: 0
+            runAsGroup: 0
+          env:
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: POD_UID
+              valueFrom: {fieldRef: {fieldPath: metadata.uid}}
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+          ports:
+            - name: metrics
+              containerPort: 14219
+              protocol: TCP
+          readinessProbe:
+            httpGet: {path: /readyz, port: metrics}
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /livez, port: metrics}
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+              {{- include "helm_lib_module_ephemeral_storage_only_logs" . | nindent 14 }}
+          volumeMounts:
+            - name: runtime
+              mountPath: /etc/tlshd-runtime
+              readOnly: true
+            - name: host-run-lock
+              mountPath: /run/lock
+            - name: host-boot
+              mountPath: /host/boot
+              readOnly: true
+            - name: host-lib-modules
+              mountPath: /host/lib/modules
+              readOnly: true
+      volumes:
+        - name: runtime
+          projected:
+            defaultMode: 420
+            sources:
+              - secret:
+                  name: tlshd-runtime
+                  items:
+                    - {key: tlshd.conf, path: tlshd.conf, mode: 420}
+                    - {key: ca-bundle.pem, path: ca-bundle.pem, mode: 420}
+                    - {key: manifest.json, path: manifest.json, mode: 420}
+              - secret:
+                  name: tlshd-runtime
+                  optional: true
+                  items:
+                    - {key: client.crt, path: client.crt, mode: 420}
+                    - {key: client.key, path: client.key, mode: 384}
+        - name: host-run-lock
+          hostPath:
+            path: /run/lock
+            type: DirectoryOrCreate
+        - name: host-boot
+          hostPath:
+            path: /boot
+            type: Directory
+        - name: host-lib-modules
+          hostPath:
+            path: /lib/modules
+            type: Directory
+{{- end }}

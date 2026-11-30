@@ -1,0 +1,14 @@
+- name: d8.storage-foundation.tlshd
+  rules:
+    - alert: StorageFoundationTLSHandshakeServiceUnavailable
+      expr: max by (node) (storage_foundation_tlshd_ready) == 0
+      for: 5m
+      labels:
+        severity_level: "4"
+        tier: cluster
+      annotations:
+        plk_markup_format: markdown
+        plk_protocol_version: "1"
+        summary: The kernel TLS handshake service is unavailable on a node.
+        description: |-
+          The storage-foundation `tlshd` wrapper has not applied the current runtime snapshot or its child process has stopped on node `{{ $labels.node }}`.

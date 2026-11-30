@@ -87,6 +87,24 @@ resources:
         - list
         - watch
   - group: storage-foundation.deckhouse.io
+    resource: kerneltrustedcas
+    system:
+      viewer:
+        - get
+        - list
+        - watch
+    legacy:
+      ClusterAdmin:
+        - create
+        - delete
+        - deletecollection
+        - patch
+        - update
+      User:
+        - get
+        - list
+        - watch
+  - group: storage-foundation.deckhouse.io
     resource: dataexports
     namespace:
       manager:
