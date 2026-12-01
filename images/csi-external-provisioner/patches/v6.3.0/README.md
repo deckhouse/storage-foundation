@@ -21,7 +21,7 @@ versions:
 (`.../kubernetes-csi/external-provisioner.git`) and, because a patch dir
 whose path contains the `version` string exists (`patches/v6.3.0/`),
 applies every `*.patch` there, in name order: `002-vrr-executor.patch`,
-`003-fix-cve.patch`, `004-snapshot-finalizer-merge-patch.patch`. The `002-` prefix is kept on purpose: `werf.inc.yaml`
+`003-fix-cve.patch`, `004-snapshot-finalizer-merge-patch.patch`, `005-clone-source-deleting.patch`. The `002-` prefix is kept on purpose: `werf.inc.yaml`
 detects the executor patch by the `002-vrr-executor` substring to mount
 `api/`, and `images/data-manager-controller` tests read the patch by path.
 
@@ -297,6 +297,68 @@ Touches `pkg/controller/controller.go` (`patchSnapshotFinalizers`, used by
 body, the already-present check, Forbidden, the sweep) and
 `deploy/kubernetes/rbac.yaml`. Generated as `git diff` against a
 `v6.3.0` checkout with `002` + `003` applied, excluding `vendor/`.
+
+## 005-clone-source-deleting.patch
+
+Lets a clone retry while its source `PersistentVolumeClaim` is being
+deleted.
+
+Why: upstream `getPVCSource` (`pkg/controller/controller.go`) rejects
+every attempt whose source PVC has a `deletionTimestamp`, and it runs on
+every retry, not only on the first attempt. When the first `CreateVolume`
+of a clone does not finish (ceph-csi CephFS answers `Aborted` until Ceph
+has copied the subvolume, other drivers time out or return another error)
+and the source PVC is deleted meanwhile, every retry fails with
+
+```
+the PVC DataSource <name> is currently being deleted
+```
+
+before it reaches the driver. The source cannot go away either: the
+`provisioner.storage.kubernetes.io/cloning-protection` finalizer keeps it
+while a clone of it is `Pending`. The clone stays `Pending` and the source
+`Terminating` until the clone is deleted, and a volume the driver has
+started to create stays on the backend without a PV.
+
+The patch lets the attempt continue when the source PVC that is being
+deleted still carries `cloning-protection`; without the finalizer the
+attempt is rejected as before. This is the rule upstream applies to a
+VolumeSnapshot being deleted with `volumesnapshot-as-source-protection`
+(upstream #1448, since v6.2.0).
+
+`CloningProtectionController` removes `cloning-protection` only when no
+`Pending` PVC in the namespace of the source names it in `spec.dataSource`.
+So while the finalizer is there, the source PVC and its PV stay and the
+driver can still read the source volume. Every clone of the source in its
+namespace is provisioned, including one created after the deletion
+started, and the source is deleted once the last of them is bound. Without
+the patch such a late clone was refused and, being `Pending`, kept the
+source `Terminating` until it was deleted by hand.
+
+Limits:
+
+- the patch covers a source deleted after the first provisioning attempt
+  of a clone has set `cloning-protection`. If the source is deleted before
+  that, the API server does not let the finalizer be added to an object
+  being deleted, so the clone is refused as before and stays `Pending`
+  while the source is deleted;
+- `CloningProtectionController` does not see a clone from another namespace
+  (`dataSourceRef.namespace`, the `CrossNamespaceVolumeDataSource` feature
+  gate) and removes the finalizer as soon as the source is being deleted.
+  Such a clone is let through only until then, and is refused afterwards,
+  as upstream does.
+
+Touches `pkg/controller/controller.go` (`getPVCSource`) and
+`pkg/controller/controller_test.go` (`TestProvisionFromPVC`: a source being
+deleted with the finalizer is provisioned, for a clone created before and
+after the deletion; one without the finalizer is rejected with
+`is currently being deleted`; the cases can now check the text of the
+error). Generated as `git diff` against a `v6.3.0` checkout with `002` +
+`003` + `004` applied, excluding `vendor/`. Verified the same way as `002`:
+with `api/` beside the tree and all patches of this directory applied,
+`go mod vendor && make build` and `go test ./pkg/controller/` are green,
+and the populator check of `werf.inc.yaml` passes before and after the
+patches.
 
 ## 900-fix-cve-go-deps.patch
 

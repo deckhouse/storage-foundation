@@ -25,6 +25,9 @@
     #   004-snapshot-finalizer-merge-patch.patch - VolumeSnapshot finalizer
     #                            written as a metadata.finalizers merge patch,
     #                            not a full Update that drops spec.mode.
+    #   005-clone-source-deleting.patch - a clone keeps retrying while its
+    #                            source PVC is being deleted, if the source
+    #                            still has cloning-protection.
     # 002 is the source of truth for the executor (a plain diff applied to
     # the v6.3.0 tag, excluding vendor; no long-lived fork branch). The
     # storage-foundation/api dependency is resolved with a directory replace
