@@ -1,6 +1,6 @@
 module github.com/deckhouse/storage-foundation/images/tls-handshake-controller
 
-go 1.26.0
+go 1.27.4
 
 require (
 	github.com/deckhouse/storage-foundation/api v0.0.0-00010101000000-000000000000
