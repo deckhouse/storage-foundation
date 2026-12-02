@@ -1,0 +1,217 @@
+diff --git a/cmd/csi-node-driver-registrar/main.go b/cmd/csi-node-driver-registrar/main.go
+index c877e82..5cd67a8 100644
+--- a/cmd/csi-node-driver-registrar/main.go
++++ b/cmd/csi-node-driver-registrar/main.go
+@@ -137,9 +137,7 @@ func main() {
+ 	}
+ 
+ 	if modeIsKubeletRegistrationProbe() {
+-		// This is no longer needed, see https://github.com/kubernetes-csi/node-driver-registrar/issues/309.
+-		// In case this mode is still in use, it will succeed as a no-op.
+-		os.Exit(0)
++		klog.FlushAndExit(klog.ExitFlushTimeout, runRegistrationProbe(klog.NewContext(context.Background(), logger), os.Getenv(registrationProbeDriverNameEnv)))
+ 	}
+ 
+ 	logger.Info("Version", "version", version)
+diff --git a/cmd/csi-node-driver-registrar/registration_probe.go b/cmd/csi-node-driver-registrar/registration_probe.go
+new file mode 100644
+index 0000000..60e789e
+--- /dev/null
++++ b/cmd/csi-node-driver-registrar/registration_probe.go
+@@ -0,0 +1,52 @@
++/*
++Copyright 2026 Flant JSC
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package main
++
++import (
++	"context"
++	"fmt"
++
++	"github.com/kubernetes-csi/node-driver-registrar/pkg/util"
++	"k8s.io/klog/v2"
++)
++
++const registrationProbeDriverNameEnv = "REGISTRATION_PROBE_DRIVER_NAME"
++
++func runRegistrationProbe(ctx context.Context, csiDriverName string) int {
++	if csiDriverName == "" {
++		return 0
++	}
++	if err := probeRegistration(ctx, csiDriverName); err != nil {
++		klog.FromContext(ctx).Error(err, "Registration probe failed", "csiDriverName", csiDriverName)
++		return 1
++	}
++	return 0
++}
++
++func probeRegistration(ctx context.Context, csiDriverName string) error {
++	socketPath := buildSocketPath(csiDriverName)
++	exists, err := util.DoesSocketExist(socketPath)
++	if err != nil {
++		return fmt.Errorf("checking registration socket %s: %w", socketPath, err)
++	}
++	if !exists {
++		return fmt.Errorf("registration socket %s does not exist", socketPath)
++	}
++	ctx, cancel := context.WithTimeout(ctx, *operationTimeout)
++	defer cancel()
++	return checkLiveRegistrationSocket(ctx, socketPath, csiDriverName)
++}
+diff --git a/cmd/csi-node-driver-registrar/registration_probe_test.go b/cmd/csi-node-driver-registrar/registration_probe_test.go
+new file mode 100644
+index 0000000..526ce24
+--- /dev/null
++++ b/cmd/csi-node-driver-registrar/registration_probe_test.go
+@@ -0,0 +1,138 @@
++/*
++Copyright 2026 Flant JSC
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package main
++
++import (
++	"context"
++	"net"
++	"os"
++	"testing"
++	"time"
++
++	"google.golang.org/grpc"
++	registerapi "k8s.io/kubelet/pkg/apis/pluginregistration/v1"
++)
++
++func setRegistrationDir(t *testing.T) {
++	t.Helper()
++	dir, err := os.MkdirTemp("/tmp", "reg")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { os.RemoveAll(dir) })
++	old := *pluginRegistrationPath
++	*pluginRegistrationPath = dir
++	t.Cleanup(func() { *pluginRegistrationPath = old })
++}
++
++func serveRegistration(t *testing.T, socketName, driverName string) {
++	t.Helper()
++	lis, err := net.Listen("unix", buildSocketPath(socketName))
++	if err != nil {
++		t.Fatal(err)
++	}
++	srv := grpc.NewServer()
++	registerapi.RegisterRegistrationServer(srv, newRegistrationServer(driverName, "/var/lib/kubelet/csi-plugins/x/csi.sock", supportedVersions))
++	go srv.Serve(lis)
++	t.Cleanup(srv.Stop)
++}
++
++func TestRunRegistrationProbeWithoutDriverNamePasses(t *testing.T) {
++	setRegistrationDir(t)
++	if code := runRegistrationProbe(context.Background(), ""); code != 0 {
++		t.Fatalf("exit code %d, want 0", code)
++	}
++}
++
++func TestRegistrationProbe(t *testing.T) {
++	const driver = "csi.example.com"
++	tests := []struct {
++		name     string
++		serve    func(t *testing.T)
++		wantCode int
++	}{
++		{
++			name:     "socket missing",
++			serve:    func(t *testing.T) {},
++			wantCode: 1,
++		},
++		{
++			name:     "socket file without a listener",
++			serve:    func(t *testing.T) { staleSocket(t, buildSocketPath(driver)) },
++			wantCode: 1,
++		},
++		{
++			name:     "registrar answers with another driver",
++			serve:    func(t *testing.T) { serveRegistration(t, driver, "other.example.com") },
++			wantCode: 1,
++		},
++		{
++			name:     "registrar does not answer",
++			serve:    func(t *testing.T) { serveBlockedRegistration(t, driver) },
++			wantCode: 1,
++		},
++		{
++			name:     "registrar answers",
++			serve:    func(t *testing.T) { serveRegistration(t, driver, driver) },
++			wantCode: 0,
++		},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			setRegistrationDir(t)
++			tt.serve(t)
++			start := time.Now()
++			if code := runRegistrationProbe(context.Background(), driver); code != tt.wantCode {
++				t.Fatalf("exit code %d, want %d", code, tt.wantCode)
++			}
++			if elapsed := time.Since(start); elapsed > 3**operationTimeout {
++				t.Fatalf("probe took %s, want less than %s", elapsed, 3**operationTimeout)
++			}
++		})
++	}
++}
++
++func staleSocket(t *testing.T, path string) {
++	t.Helper()
++	lis, err := net.Listen("unix", path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	lis.(*net.UnixListener).SetUnlinkOnClose(false)
++	lis.Close()
++}
++
++type blockedRegistrationServer struct {
++	registerapi.UnimplementedRegistrationServer
++}
++
++func (blockedRegistrationServer) GetInfo(ctx context.Context, _ *registerapi.InfoRequest) (*registerapi.PluginInfo, error) {
++	<-ctx.Done()
++	return nil, ctx.Err()
++}
++
++func serveBlockedRegistration(t *testing.T, socketName string) {
++	t.Helper()
++	lis, err := net.Listen("unix", buildSocketPath(socketName))
++	if err != nil {
++		t.Fatal(err)
++	}
++	srv := grpc.NewServer()
++	registerapi.RegisterRegistrationServer(srv, blockedRegistrationServer{})
++	go srv.Serve(lis)
++	t.Cleanup(srv.Stop)
++}

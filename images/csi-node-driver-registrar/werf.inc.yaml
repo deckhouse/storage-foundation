@@ -44,6 +44,7 @@ shell:
   {{- if $patch }}
   - git apply /patches/*.patch --verbose
   {{- end }}
+  - test -f cmd/csi-node-driver-registrar/registration_probe.go
   - rm -rf .git
 ---
 image: {{ $.ModuleNamePrefix }}{{ $.ImageName }}-artifact-{{ $version | replace "." "-" }}

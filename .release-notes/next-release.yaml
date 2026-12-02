@@ -4,6 +4,9 @@ date: "2026-xx-xx"
 summary: ""
 highlights: []
 
+improvements:
+  - "The `node-driver-registrar` image can check its own registration with kubelet: run with `--mode=kubelet-registration-probe` and the `REGISTRATION_PROBE_DRIVER_NAME` environment variable, it fails when the registration socket of the driver is missing from `/var/lib/kubelet/plugins_registry` or does not answer. CSI modules use it as the liveness probe of `node-driver-registrar` in `csi-node` once they move to a lib-helm version that sets the probe up. Without the variable the mode still does nothing, as upstream."
+
 fixes:
   - "A `PersistentVolumeClaim` that clones another `PersistentVolumeClaim` is now provisioned even if the source claim is deleted while the volume is being cloned: the CSI provisioner keeps retrying the clone instead of refusing every retry with `the PVC DataSource ... is currently being deleted`, so the clone no longer stays `Pending` and the source no longer stays `Terminating` until the clone is deleted. A clone of the source created after its deletion has started is provisioned as well, and the source claim is removed once the last of its clones is bound. A source deleted before the provisioner first tried to clone it is still refused, as is a clone from another namespace once the source is being deleted. This mostly affected CSI drivers that copy the data in the background, such as CephFS in csi-ceph."
 
@@ -13,7 +16,6 @@ fixes:
 
 # Optional sections — delete rather than leave empty.
 # new_features: []
-# improvements: []
 # fixes: []
 # security: []
 # breaking: []
