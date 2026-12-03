@@ -1,0 +1,12 @@
+date: "2026-12-03"
+
+summary: "Образы CSI-сайдкаров и snapshot-controller в storage-foundation пересобраны с Go-зависимостями, в которых исправлены известные уязвимости."
+
+highlights:
+  - "В образах external-attacher, external-provisioner, external-resizer, external-snapshotter и snapshot-controller больше нет уязвимых версий `golang.org/x/crypto`, `golang.org/x/net` и `go.opentelemetry.io/otel/trace`."
+
+security:
+  - "Образы CSI-сайдкаров, которые storage-foundation поставляет CSI-модулям (external-attacher, external-provisioner, external-resizer, external-snapshotter), и образ snapshot-controller собраны с версиями `golang.org/x/crypto`, `golang.org/x/net` и `go.opentelemetry.io/otel/trace`, в которых исправлены GO-2026-5932, CVE-2026-78661, CVE-2026-97045 и CVE-2026-128085."
+
+known_issues:
+  - "В этих образах остаётся `go.opentelemetry.io/otel/sdk`, для которого сообщается CVE-2026-128085: версию с исправлением пока не удалось применить к upstream-сайдкарам."
