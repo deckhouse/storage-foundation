@@ -1,0 +1,9 @@
+date: "2026-12-07"
+
+summary: "storage-foundation installs and updates again on Deckhouse CE, where its hook could not apply the module values since v1.1.0."
+
+highlights:
+  - "On Deckhouse CE the module update no longer fails with `storageFoundation.internal.grantsCRDFields in body is a forbidden property` and no longer holds back the Deckhouse queue that runs the failing hook."
+
+fixes:
+  - "On Deckhouse CE the module finishes its install and update again. Since v1.1.0 the hook that finds which fields the CRDs of `multitenancy-manager` declare writes `internal.grantsCRDFields` to the module values on every start, even when these CRDs are absent, but the values schema of the CE edition did not declare the field: the hook failed with `cannot apply values patch for module values` and `storageFoundation.internal.grantsCRDFields in body is a forbidden property`, the module never finished the update, and the failing task held back the other tasks of its queue. The CE schema now declares the field. The SE, SE+, EE and FE editions were not affected."

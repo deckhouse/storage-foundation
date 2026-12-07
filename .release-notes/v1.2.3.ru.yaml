@@ -1,0 +1,9 @@
+date: "2026-12-07"
+
+summary: "storage-foundation снова устанавливается и обновляется в Deckhouse CE, где начиная с v1.1.0 его хук не мог применить значения модуля."
+
+highlights:
+  - "В Deckhouse CE обновление модуля больше не завершается ошибкой `storageFoundation.internal.grantsCRDFields in body is a forbidden property` и больше не задерживает очередь Deckhouse, в которой выполняется упавший хук."
+
+fixes:
+  - "В Deckhouse CE модуль снова завершает установку и обновление. Начиная с v1.1.0 хук, который определяет, какие поля объявлены в CRD `multitenancy-manager`, при каждом запуске записывает `internal.grantsCRDFields` в значения модуля, даже если этих CRD нет, а схема значений редакции CE это поле не объявляла: хук завершался ошибкой `cannot apply values patch for module values` и `storageFoundation.internal.grantsCRDFields in body is a forbidden property`, модуль не завершал обновление, а упавшая задача задерживала остальные задачи своей очереди. Теперь поле объявлено и в схеме CE. Редакции SE, SE+, EE и FE ошибка не затрагивала."
