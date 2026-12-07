@@ -24,8 +24,73 @@ import (
 	"testing"
 
 	"github.com/deckhouse/module-sdk/pkg/jq"
+	"k8s.io/kube-openapi/pkg/validation/spec"
+	"k8s.io/kube-openapi/pkg/validation/strfmt"
+	"k8s.io/kube-openapi/pkg/validation/validate"
 	"sigs.k8s.io/yaml"
 )
+
+func closedSchema(s *spec.Schema) {
+	if s.AdditionalProperties == nil {
+		s.AdditionalProperties = &spec.SchemaOrBool{Allows: false}
+	}
+	for name, prop := range s.Properties {
+		closedSchema(&prop)
+		s.Properties[name] = prop
+	}
+	if s.Items != nil && s.Items.Schema != nil {
+		closedSchema(s.Items.Schema)
+	}
+}
+
+func valuesSchema(t *testing.T, file string) *spec.Schema {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("read %s: %v", file, err)
+	}
+	doc, err := yaml.YAMLToJSON(raw)
+	if err != nil {
+		t.Fatalf("decode %s: %v", file, err)
+	}
+	var schema spec.Schema
+	if err := json.Unmarshal(doc, &schema); err != nil {
+		t.Fatalf("parse %s: %v", file, err)
+	}
+	closedSchema(&schema)
+	return &schema
+}
+
+func TestEvaluateFitsValuesSchemas(t *testing.T) {
+	results := map[string]Fields{
+		"without CRDs": Evaluate(nil),
+		"all fields": {
+			CatalogFields:                       true,
+			DefaultFromAdditionalAnnotationKeys: true,
+			FieldPathMessage:                    true,
+			FieldPathMissingPath:                true,
+			FieldPathResources:                  true,
+		},
+	}
+	for _, file := range []string{"values.yaml", "values_ce.yaml"} {
+		schema := valuesSchema(t, filepath.Join("..", "..", "..", "openapi", file))
+		for name, fields := range results {
+			t.Run(file+"/"+name, func(t *testing.T) {
+				raw, err := json.Marshal(map[string]any{"internal": map[string]any{"grantsCRDFields": fields}})
+				if err != nil {
+					t.Fatalf("encode: %v", err)
+				}
+				var values map[string]any
+				if err := json.Unmarshal(raw, &values); err != nil {
+					t.Fatalf("decode: %v", err)
+				}
+				if err := validate.AgainstSchema(schema, values, strfmt.Default); err != nil {
+					t.Fatalf("%s rejects the hook result: %v", file, err)
+				}
+			})
+		}
+	}
+}
 
 func snapshotOf(t *testing.T, file string) CRD {
 	t.Helper()
