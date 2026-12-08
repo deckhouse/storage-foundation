@@ -10,7 +10,8 @@ spec:
   bundles: ["ubuntu-lts", "debian", "astra", "centos", "redos", "altlinux"]
   content: |
     systemctl --version >/dev/null 2>&1 || exit 0
-    systemctl list-unit-files tlshd.service >/dev/null 2>&1 || exit 0
+    tlshd_unit_files="$(systemctl list-unit-files tlshd.service 2>/dev/null || true)"
+    grep -q '^tlshd\.service' <<<"$tlshd_unit_files" || exit 0
     bb-log-info "Stopping and masking host tlshd.service; storage-foundation owns the kernel TLS handshake service"
     systemctl stop tlshd.service
     systemctl disable tlshd.service 2>/dev/null || true
