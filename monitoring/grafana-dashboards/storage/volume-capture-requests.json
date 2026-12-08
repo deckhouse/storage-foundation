@@ -1,0 +1,2614 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "description": "VolumeCaptureRequests of storage-foundation: how many exist and wait, how fast CSI drivers complete them and how loaded the controller is.",
+  "editable": true,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Now",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Controller",
+      "description": "Whether Prometheus scrapes the storage-foundation controller. Without it every panel below shows no data or stale data.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 0,
+        "y": 1
+      },
+      "targets": [
+        {
+          "expr": "max(up{job=\"storage-foundation-controller\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Down",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "Up",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "decimals": 0,
+          "noValue": "No target"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Leader",
+      "description": "Whether a controller replica holds the leader lease. Only the leader processes VolumeCaptureRequests and publishes their metrics.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 3,
+        "y": 1
+      },
+      "targets": [
+        {
+          "expr": "max(leader_election_master_status{job=\"storage-foundation-controller\", name=\"controller\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "None",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "Elected",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "decimals": 0,
+          "noValue": "None"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "VCRs",
+      "description": "VolumeCaptureRequests that exist in the cluster now, in any state. Finished ones stay until the garbage collector deletes them, 24 hours after they finish by default.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 6,
+        "y": 1
+      },
+      "targets": [
+        {
+          "expr": "sum(max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"})) or on() (0 * max(leader_election_master_status{job=\"storage-foundation-controller\", name=\"controller\"} == 1))",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Pending",
+      "description": "VolumeCaptureRequests that have not reached a final status yet.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 9,
+        "y": 1
+      },
+      "targets": [
+        {
+          "expr": "sum(max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", state=\"pending\"})) or on() (0 * max(leader_election_master_status{job=\"storage-foundation-controller\", name=\"controller\"} == 1))",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Pending > 15 min",
+      "description": "Pending VolumeCaptureRequests created more than 15 minutes ago. They are either stuck or wait behind a long queue; the Pending by stage panel tells which component they wait for.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 12,
+        "y": 1
+      },
+      "targets": [
+        {
+          "expr": "sum(max without (instance) (storage_foundation_vcr_pending_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", age=~\"15m_30m|30m_2h|2h_24h|gt_24h\"})) or on() (0 * max(leader_election_master_status{job=\"storage-foundation-controller\", name=\"controller\"} == 1))",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Not started > 3 min",
+      "description": "Pending VolumeCaptureRequests older than 3 minutes on which the controller has not set the Ready condition yet. A healthy controller picks a request up within seconds, so a non-zero value points at the controller: see the VCR controller row.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 15,
+        "y": 1
+      },
+      "targets": [
+        {
+          "expr": "sum(max without (instance) (storage_foundation_vcr_pending_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", stage=\"not_started\", age!=\"lt_3m\"})) or on() (0 * max(leader_election_master_status{job=\"storage-foundation-controller\", name=\"controller\"} == 1))",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Failed",
+      "description": "VolumeCaptureRequests that exist now with a failed final status.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 18,
+        "y": 1
+      },
+      "targets": [
+        {
+          "expr": "sum(max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", state=\"failed\"})) or on() (0 * max(leader_election_master_status{job=\"storage-foundation-controller\", name=\"controller\"} == 1))",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "Completed",
+      "description": "VolumeCaptureRequests that exist now and completed successfully.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 21,
+        "y": 1
+      },
+      "targets": [
+        {
+          "expr": "sum(max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", state=\"completed\"})) or on() (0 * max(leader_election_master_status{job=\"storage-foundation-controller\", name=\"controller\"} == 1))",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "Inflow and processing",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "panels": []
+    },
+    {
+      "id": 32,
+      "type": "stat",
+      "title": "Created in range",
+      "description": "VolumeCaptureRequests created over the selected time range. The number is rounded because Prometheus extrapolates counter increases. The counters start from zero when the controller restarts and do not count requests created while no controller was running.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 0,
+        "y": 6
+      },
+      "targets": [
+        {
+          "expr": "round(sum(((max_over_time(storage_foundation_vcr_created_total{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"}[$__range]) unless (storage_foundation_vcr_created_total{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"} offset $__range)) or (increase(storage_foundation_vcr_created_total{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"}[$__range]) and (storage_foundation_vcr_created_total{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"} offset $__range))))) or on() (0 * max(leader_election_master_status{job=\"storage-foundation-controller\", name=\"controller\"} == 1))",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 33,
+      "type": "stat",
+      "title": "Completed in range",
+      "description": "VolumeCaptureRequests that completed successfully over the selected time range, including those already deleted. The number is rounded because Prometheus extrapolates counter increases. The counters start from zero when the controller restarts and do not count requests created while no controller was running.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 8,
+        "y": 6
+      },
+      "targets": [
+        {
+          "expr": "round(sum(((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"} offset $__range))))) or on() (0 * max(leader_election_master_status{job=\"storage-foundation-controller\", name=\"controller\"} == 1))",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 34,
+      "type": "stat",
+      "title": "Failed in range",
+      "description": "VolumeCaptureRequests that failed over the selected time range, including those already deleted. The number is rounded because Prometheus extrapolates counter increases. The counters start from zero when the controller restarts and do not count requests created while no controller was running.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 16,
+        "y": 6
+      },
+      "targets": [
+        {
+          "expr": "round(sum(((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"failed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"failed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"failed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"failed\"} offset $__range))))) or on() (0 * max(leader_election_master_status{job=\"storage-foundation-controller\", name=\"controller\"} == 1))",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Created and finished per second",
+      "description": "Created counts the VolumeCaptureRequests created per second, finished those that reached a final status. While Created stays above Completed plus Failed, requests pile up in Pending. The counters start from zero when the controller restarts and do not count requests created while no controller was running.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 10
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(storage_foundation_vcr_created_total{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"}[$__rate_interval]))",
+          "legendFormat": "Created",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        },
+        {
+          "expr": "sum(rate(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__rate_interval]))",
+          "legendFormat": "Completed",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        },
+        {
+          "expr": "sum(rate(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"failed\"}[$__rate_interval]))",
+          "legendFormat": "Failed",
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: VCR/s",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Failed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Completed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Created"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Pending by driver",
+      "description": "Pending VolumeCaptureRequests by the CSI driver of the source volume. unknown means the source PersistentVolumeClaim or its volume could not be read.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 18
+      },
+      "targets": [
+        {
+          "expr": "sum by (driver) (max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", state=\"pending\"}))",
+          "legendFormat": "{{driver}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Pending by age",
+      "description": "Pending VolumeCaptureRequests by the time since they were created.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 18
+      },
+      "targets": [
+        {
+          "expr": "sum by (age) (max without (instance) (storage_foundation_vcr_pending_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"}))",
+          "legendFormat": "{{age}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 40,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lt_3m"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "3m_15m"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "15m_30m"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "30m_2h"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "2h_24h"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "dark-red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "gt_24h"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Pending by stage",
+      "description": "not_started: the controller has not set the Ready condition yet, so the request waits for the controller. snapshot_in_progress: the controller created the VolumeSnapshot and waits for the CSI driver and the snapshot controller to make it ready. other: the request is being deleted or is between steps.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 18
+      },
+      "targets": [
+        {
+          "expr": "sum by (stage) (max without (instance) (storage_foundation_vcr_pending_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"}))",
+          "legendFormat": "{{stage}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 40,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "not_started"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "snapshot_in_progress"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "other"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "row",
+      "title": "CSI drivers",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 26
+      },
+      "panels": []
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Completed per second by driver",
+      "description": "VolumeCaptureRequests that completed successfully per second. While nothing waits in Pending this rate only follows the inflow and says nothing about how fast the driver can go.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 27
+      },
+      "targets": [
+        {
+          "expr": "sum by (driver) (rate(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__rate_interval]))",
+          "legendFormat": "{{driver}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: VCR/s",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Throughput while requests are queued, by driver",
+      "description": "The completion rate of a driver, shown only while requests of that driver are pending. With a queue in front of it the driver works at full speed, so this is the measured capacity of the driver and the controller together. Gaps mean there was no queue and therefore no measurement.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 27
+      },
+      "targets": [
+        {
+          "expr": "sum by (driver) (rate(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__rate_interval])) and on (driver) (sum by (driver) (max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", state=\"pending\"})) > 0)",
+          "legendFormat": "{{driver}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: VCR/s",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Average time to completion by driver",
+      "description": "Mean time from the creation of a VolumeCaptureRequest to its successful completion. It includes the time the request waited behind others, so it grows with the queue even when the driver itself is fast.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 35
+      },
+      "targets": [
+        {
+          "expr": "sum by (driver) (rate(storage_foundation_vcr_duration_seconds_sum{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__rate_interval])) / (sum by (driver) (rate(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{driver}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Time to completion percentiles by driver",
+      "description": "Median and 95th percentile of the time from creation to successful completion, estimated from the histogram buckets, so a value is only as precise as the bucket it falls into.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 35
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum by (driver, le) (rate(storage_foundation_vcr_duration_seconds_bucket{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{driver}} p50",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (driver, le) (rate(storage_foundation_vcr_duration_seconds_bucket{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "{{driver}} p95",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Failed share of finished requests by driver",
+      "description": "Failed VolumeCaptureRequests divided by all that reached a final status. No data means nothing finished.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 43
+      },
+      "targets": [
+        {
+          "expr": "sum by (driver) (rate(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"failed\"}[$__rate_interval])) / (sum by (driver) (rate(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{driver}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 1,
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 21,
+      "type": "table",
+      "title": "Drivers over the selected time range",
+      "description": "Totals of the selected time range per CSI driver. Counts are rounded because Prometheus extrapolates counter increases; average and 95th percentile are times to successful completion, and the percentile is estimated from the histogram buckets. Pending is the number now.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 43
+      },
+      "targets": [
+        {
+          "expr": "round(sum by (driver) (((max_over_time(storage_foundation_vcr_created_total{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"}[$__range]) unless (storage_foundation_vcr_created_total{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"} offset $__range)) or (increase(storage_foundation_vcr_created_total{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"}[$__range]) and (storage_foundation_vcr_created_total{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"} offset $__range)))))",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "expr": "round(sum by (driver) (((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"} offset $__range)))))",
+          "legendFormat": "",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "expr": "round(sum by (driver) (((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"failed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"failed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"failed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"failed\"} offset $__range)))))",
+          "legendFormat": "",
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "expr": "sum by (driver) (((max_over_time(storage_foundation_vcr_duration_seconds_sum{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_sum{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_sum{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_sum{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"} offset $__range)))) / (sum by (driver) (((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"} offset $__range)))) > 0)",
+          "legendFormat": "",
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (driver, le) (increase(storage_foundation_vcr_duration_seconds_bucket{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", result=\"completed\"}[$__range]))) >= 0",
+          "legendFormat": "",
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "expr": "sum by (driver) (max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", state=\"pending\"})) or 0 * sum by (driver) (max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"}))",
+          "legendFormat": "",
+          "refId": "F",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "Created",
+              "Value #B": "Completed",
+              "Value #C": "Failed",
+              "Value #D": "Average time",
+              "Value #E": "p95 time",
+              "Value #F": "Pending now"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          },
+          "noValue": "-"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Average time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95 time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "table",
+      "title": "Requests now by volume",
+      "description": "VolumeCaptureRequests that exist now by the CSI driver, StorageClass and VolumeSnapshotClass of the source volume. unknown means the source PersistentVolumeClaim or its volume could not be read; none means the request does not use a VolumeSnapshotClass, as in the Detach mode.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 51
+      },
+      "targets": [
+        {
+          "expr": "sum by (driver, storage_class, volume_snapshot_class) (max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", state=\"pending\"})) or 0 * sum by (driver, storage_class, volume_snapshot_class) (max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"}))",
+          "legendFormat": "",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "expr": "sum by (driver, storage_class, volume_snapshot_class) (max without (instance) (storage_foundation_vcr_pending_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", age=~\"15m_30m|30m_2h|2h_24h|gt_24h\"})) or 0 * sum by (driver, storage_class, volume_snapshot_class) (max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"}))",
+          "legendFormat": "",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "expr": "sum by (driver, storage_class, volume_snapshot_class) (max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", state=\"failed\"})) or 0 * sum by (driver, storage_class, volume_snapshot_class) (max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"}))",
+          "legendFormat": "",
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "expr": "sum by (driver, storage_class, volume_snapshot_class) (max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\", state=\"completed\"})) or 0 * sum by (driver, storage_class, volume_snapshot_class) (max without (instance) (storage_foundation_vcr_objects{mode=~\"$mode\", driver=~\"$driver\", storage_class=~\"$storage_class\", volume_snapshot_class=~\"$volume_snapshot_class\", namespace=~\"$namespace\"}))",
+          "legendFormat": "",
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "Pending",
+              "Value #B": "Pending > 15 min",
+              "Value #C": "Failed",
+              "Value #D": "Completed"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          },
+          "noValue": "-"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "row",
+      "title": "VCR controller (all requests, not filtered by the variables)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 59
+      },
+      "panels": []
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Worker utilization",
+      "description": "Share of time the workers of the VolumeCaptureRequest controller spend in reconcile. At 100% every worker is busy all the time and new work waits in the queue.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 60
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(controller_runtime_reconcile_time_seconds_sum{job=\"storage-foundation-controller\", controller=\"volumecapturerequest\"}[$__rate_interval])) / sum(controller_runtime_max_concurrent_reconciles{job=\"storage-foundation-controller\", controller=\"volumecapturerequest\"})",
+          "legendFormat": "Utilization",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 1,
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "Work queue depth",
+      "description": "Requests waiting in the work queue of the VolumeCaptureRequest controller, and the number of workers. A queue that keeps growing means the workers cannot keep up.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 60
+      },
+      "targets": [
+        {
+          "expr": "sum(workqueue_depth{job=\"storage-foundation-controller\", controller=\"volumecapturerequest\"})",
+          "legendFormat": "Queue depth",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        },
+        {
+          "expr": "sum(controller_runtime_max_concurrent_reconciles{job=\"storage-foundation-controller\", controller=\"volumecapturerequest\"})",
+          "legendFormat": "Workers",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "Time in queue before a worker takes the item",
+      "description": "Median and 95th percentile of the time an item waits in the work queue of the VolumeCaptureRequest controller, estimated from the histogram buckets.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 68
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(workqueue_queue_duration_seconds_bucket{job=\"storage-foundation-controller\", controller=\"volumecapturerequest\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "p50",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(workqueue_queue_duration_seconds_bucket{job=\"storage-foundation-controller\", controller=\"volumecapturerequest\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "p95",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "Reconcile duration",
+      "description": "Median and 95th percentile of one reconcile of the VolumeCaptureRequest controller, estimated from the histogram buckets.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 68
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(controller_runtime_reconcile_time_seconds_bucket{job=\"storage-foundation-controller\", controller=\"volumecapturerequest\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "p50",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(controller_runtime_reconcile_time_seconds_bucket{job=\"storage-foundation-controller\", controller=\"volumecapturerequest\"}[$__rate_interval]))) >= 0",
+          "legendFormat": "p95",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "Reconciles per second by result",
+      "description": "requeue_after: the controller checks a request again later, for example while its snapshot is not ready. error: the reconcile returned an error and the request is retried with a growing delay.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 76
+      },
+      "targets": [
+        {
+          "expr": "sum by (result) (rate(controller_runtime_reconcile_total{job=\"storage-foundation-controller\", controller=\"volumecapturerequest\"}[$__rate_interval]))",
+          "legendFormat": "{{result}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "error"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 29,
+      "type": "timeseries",
+      "title": "Longest running reconcile",
+      "description": "How long the longest reconcile of the VolumeCaptureRequest controller now in progress has been running. A line that keeps rising means a worker hangs in one reconcile.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 76
+      },
+      "targets": [
+        {
+          "expr": "max(workqueue_longest_running_processor_seconds{job=\"storage-foundation-controller\", controller=\"volumecapturerequest\"})",
+          "legendFormat": "Longest",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "Controller CPU",
+      "description": "CPU used by the controller container, in cores.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 84
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"d8-storage-foundation\", pod=~\"controller-.*\", container=\"controller\"}[$__rate_interval]))",
+          "legendFormat": "{{pod}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "Controller memory",
+      "description": "Working set memory of the controller container.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 84
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (container_memory_working_set_bytes{namespace=\"d8-storage-foundation\", pod=~\"controller-.*\", container=\"controller\"})",
+          "legendFormat": "{{pod}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": [
+    "storage-foundation",
+    "volume-capture-request"
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "datasource",
+        "name": "ds_prometheus",
+        "label": "Prometheus",
+        "query": "prometheus",
+        "refresh": 1,
+        "hide": 0,
+        "includeAll": false,
+        "multi": false,
+        "current": {
+          "text": "default",
+          "value": "default",
+          "selected": false
+        },
+        "options": [],
+        "regex": "",
+        "skipUrlSync": false
+      },
+      {
+        "type": "query",
+        "name": "driver",
+        "label": "CSI driver",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "$ds_prometheus"
+        },
+        "query": {
+          "query": "label_values(storage_foundation_vcr_objects, driver)",
+          "refId": "driver-variable"
+        },
+        "definition": "label_values(storage_foundation_vcr_objects, driver)",
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all",
+          "selected": false
+        },
+        "options": [],
+        "regex": "",
+        "sort": 1,
+        "hide": 0,
+        "skipUrlSync": false
+      },
+      {
+        "type": "query",
+        "name": "storage_class",
+        "label": "StorageClass",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "$ds_prometheus"
+        },
+        "query": {
+          "query": "label_values(storage_foundation_vcr_objects{driver=~\"$driver\"}, storage_class)",
+          "refId": "storage_class-variable"
+        },
+        "definition": "label_values(storage_foundation_vcr_objects{driver=~\"$driver\"}, storage_class)",
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all",
+          "selected": false
+        },
+        "options": [],
+        "regex": "",
+        "sort": 1,
+        "hide": 0,
+        "skipUrlSync": false
+      },
+      {
+        "type": "query",
+        "name": "volume_snapshot_class",
+        "label": "VolumeSnapshotClass",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "$ds_prometheus"
+        },
+        "query": {
+          "query": "label_values(storage_foundation_vcr_objects{driver=~\"$driver\", storage_class=~\"$storage_class\"}, volume_snapshot_class)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "definition": "label_values(storage_foundation_vcr_objects{driver=~\"$driver\", storage_class=~\"$storage_class\"}, volume_snapshot_class)",
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "regex": "",
+        "sort": 1,
+        "hide": 0,
+        "skipUrlSync": false
+      },
+      {
+        "type": "query",
+        "name": "mode",
+        "label": "Mode",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "$ds_prometheus"
+        },
+        "query": {
+          "query": "label_values(storage_foundation_vcr_objects, mode)",
+          "refId": "mode-variable"
+        },
+        "definition": "label_values(storage_foundation_vcr_objects, mode)",
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all",
+          "selected": false
+        },
+        "options": [],
+        "regex": "",
+        "sort": 1,
+        "hide": 0,
+        "skipUrlSync": false
+      },
+      {
+        "type": "query",
+        "name": "namespace",
+        "label": "Namespace",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "$ds_prometheus"
+        },
+        "query": {
+          "query": "label_values(storage_foundation_vcr_objects, namespace)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "definition": "label_values(storage_foundation_vcr_objects, namespace)",
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "regex": "",
+        "sort": 1,
+        "hide": 0,
+        "skipUrlSync": false
+      }
+    ]
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "",
+  "title": "Storage Foundation / Volume Capture Requests",
+  "uid": "storage-foundation-vcr",
+  "version": 1
+}

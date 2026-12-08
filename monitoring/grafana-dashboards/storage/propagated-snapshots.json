@@ -1,0 +1,1607 @@
+{
+  "uid": "storage-snapshots",
+  "title": "Storage / Snapshots",
+  "tags": [
+    "storage",
+    "snapshots"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": false,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "30s",
+      "1m",
+      "5m"
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "ds_prometheus",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "hide": 2
+      },
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "$ds_prometheus"
+        },
+        "query": {
+          "query": "label_values(kube_namespace_created, namespace)",
+          "refId": "namespace"
+        },
+        "definition": "label_values(kube_namespace_created, namespace)",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "hide": 0
+      },
+      {
+        "name": "driver",
+        "label": "CSI driver",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "$ds_prometheus"
+        },
+        "query": {
+          "query": "label_values(storage_foundation_vcr_objects{mode=\"Snapshot\", namespace=~\"$namespace\"}, driver)",
+          "refId": "driver"
+        },
+        "definition": "label_values(storage_foundation_vcr_objects{mode=\"Snapshot\", namespace=~\"$namespace\"}, driver)",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "hide": 0
+      },
+      {
+        "name": "volume_snapshot_class",
+        "label": "VolumeSnapshotClass",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "$ds_prometheus"
+        },
+        "query": {
+          "query": "label_values(storage_foundation_vcr_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\"}, volume_snapshot_class)",
+          "refId": "volume_snapshot_class"
+        },
+        "definition": "label_values(storage_foundation_vcr_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\"}, volume_snapshot_class)",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "hide": 0
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "panels": [
+    {
+      "type": "row",
+      "title": "Volume snapshots: overview",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "panels": []
+    },
+    {
+      "type": "bargauge",
+      "title": "Ratio",
+      "description": "Shares of ready and failed volume snapshots over the selected period and of volume snapshots stuck right now.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 0,
+        "y": 1
+      },
+      "id": 2,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "(sum(((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)))) or vector(0)) / (((sum(((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)))) or vector(0)) + (sum(((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)))) or vector(0)) + (sum(max without (instance) (storage_foundation_vcr_pending_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", age!~\"lt_3m|3m_15m\"})) or vector(0))) > 0) * 100",
+          "instant": true,
+          "legendFormat": "Ready",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "(sum(((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)))) or vector(0)) / (((sum(((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)))) or vector(0)) + (sum(((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)))) or vector(0)) + (sum(max without (instance) (storage_foundation_vcr_pending_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", age!~\"lt_3m|3m_15m\"})) or vector(0))) > 0) * 100",
+          "instant": true,
+          "legendFormat": "Failed",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "(sum(max without (instance) (storage_foundation_vcr_pending_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", age!~\"lt_3m|3m_15m\"})) or vector(0)) / (((sum(((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)))) or vector(0)) + (sum(((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)))) or vector(0)) + (sum(max without (instance) (storage_foundation_vcr_pending_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", age!~\"lt_3m|3m_15m\"})) or vector(0))) > 0) * 100",
+          "instant": true,
+          "legendFormat": "Stuck",
+          "refId": "C"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 0,
+          "min": 0,
+          "max": 100,
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ready"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Failed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Stuck"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "valueMode": "color",
+        "namePlacement": "left",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "In progress",
+      "description": "Volume snapshots that have been in progress for less than 15 minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 8,
+        "y": 1
+      },
+      "id": 3,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum(max without (instance) (storage_foundation_vcr_pending_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", age=~\"lt_3m|3m_15m\"})) or vector(0)",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "—",
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Stuck",
+      "description": "Volume snapshots that have been in progress for more than 15 minutes. A volume snapshot is usually ready within seconds, so such a snapshot has most likely hung.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 12,
+        "y": 1
+      },
+      "id": 4,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum(max without (instance) (storage_foundation_vcr_pending_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", age!~\"lt_3m|3m_15m\"})) or vector(0)",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "—",
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Ready",
+      "description": "Volume snapshots that became ready over the selected period.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 16,
+        "y": 1
+      },
+      "id": 5,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum(((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)))) or vector(0)",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "—",
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Failed",
+      "description": "Volume snapshots that failed to be created over the selected period.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 20,
+        "y": 1
+      },
+      "id": 6,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum(((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)))) or vector(0)",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "—",
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "Volume snapshot creation",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "id": 7,
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "Usually takes",
+      "description": "Median creation time of successful volume snapshots over the period: half of the snapshots were created faster.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 7
+      },
+      "id": 8,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (((max_over_time(storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range))))) >= 0",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 1,
+          "noValue": "—",
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "95% faster than",
+      "description": "95% of successful volume snapshots over the period were created faster than this time.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 7
+      },
+      "id": 9,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (((max_over_time(storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range))))) >= 0",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 1,
+          "noValue": "—",
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "StorageClasses with problems",
+      "description": "How many StorageClasses had failures over the selected period or have volume snapshots stuck right now. Which ones is shown in the \"By storage type and driver\" table below, where such rows come first. Requests whose StorageClass could not be determined are not counted here and appear as the unknown row in that table.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 12,
+        "y": 7
+      },
+      "id": 10,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "count((sum by (storage_class) (((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", storage_class!=\"unknown\", result=\"failed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", storage_class!=\"unknown\", result=\"failed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", storage_class!=\"unknown\", result=\"failed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", storage_class!=\"unknown\", result=\"failed\"} offset $__range)))) > 0) or (sum by (storage_class) (max without (instance) (storage_foundation_vcr_pending_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", storage_class!=\"unknown\", age!~\"lt_3m|3m_15m\"})) > 0)) or vector(0)",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "—",
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Volume snapshots over time",
+      "description": "How many volume snapshots became ready and how many failed in each interval.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 11
+      },
+      "id": 11,
+      "interval": "1h",
+      "maxDataPoints": 60,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum(((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__interval]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__interval)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__interval]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__interval))))",
+          "legendFormat": "Ready",
+          "refId": "A",
+          "interval": ""
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum(((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__interval]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__interval)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__interval]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__interval))))",
+          "legendFormat": "Failed",
+          "refId": "B",
+          "interval": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 1,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "barAlignment": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ready"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Failed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Volume snapshot creation duration",
+      "description": "Median and 95th percentile of creation time of successful volume snapshots per interval. A growing time usually precedes failures when the storage is overloaded.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 11
+      },
+      "id": 12,
+      "interval": "1h",
+      "maxDataPoints": 60,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (((max_over_time(storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__interval]) unless (storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__interval)) or (increase(storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__interval]) and (storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__interval))))) >= 0",
+          "legendFormat": "Median",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (((max_over_time(storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__interval]) unless (storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__interval)) or (increase(storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__interval]) and (storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__interval))))) >= 0",
+          "legendFormat": "95% faster than",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "always",
+            "spanNulls": false,
+            "lineWidth": 2
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "Volume snapshot creation stages",
+      "description": "Unfinished volume snapshots by stage. \"Not picked up by the controller yet\" is a problem on the storage-foundation side; \"Waiting for the CSI driver and storage\" is on the side of the driver or the storage system, and the \"By storage type and driver\" table shows which one.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 0,
+        "y": 19
+      },
+      "id": 13,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum by (stage) (max without (instance) (storage_foundation_vcr_pending_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\"})) or label_replace(vector(0), \"stage\", \"not_started\", \"\", \"\") or label_replace(vector(0), \"stage\", \"snapshot_in_progress\", \"\", \"\") or label_replace(vector(0), \"stage\", \"other\", \"\", \"\")",
+          "instant": true,
+          "legendFormat": "{{stage}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "noValue": "Nothing is being created right now"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "not_started"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Not picked up by the controller yet"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "snapshot_in_progress"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Waiting for the CSI driver and storage"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "other"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Being deleted or other"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "valueMode": "color",
+        "namePlacement": "top",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "table",
+      "title": "By storage type and driver",
+      "description": "Storage type is the StorageClass of the volume. Ready and failed are counted over the selected period, stuck right now; rows with problems come first.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 16,
+        "x": 8,
+        "y": 19
+      },
+      "id": 14,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum by (storage_class, driver) (((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range))))",
+          "instant": true,
+          "format": "table",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum by (storage_class, driver) (((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range))))",
+          "instant": true,
+          "format": "table",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum by (storage_class, driver) (max without (instance) (storage_foundation_vcr_pending_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", age!~\"lt_3m|3m_15m\"}))",
+          "instant": true,
+          "format": "table",
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le, storage_class, driver) (((max_over_time(storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range))))) >= 0",
+          "instant": true,
+          "format": "table",
+          "refId": "D"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum by (storage_class, driver) ((((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range))) * 1000) or max without (instance) (storage_foundation_vcr_pending_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", age!~\"lt_3m|3m_15m\"}) or (((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range))) * 0))",
+          "instant": true,
+          "format": "table",
+          "refId": "E"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value #E",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value #E": true
+            },
+            "indexByName": {
+              "storage_class": 0,
+              "driver": 1,
+              "Value #A": 2,
+              "Value #B": 3,
+              "Value #C": 4,
+              "Value #D": 5
+            },
+            "renameByName": {
+              "storage_class": "Storage type",
+              "driver": "Driver",
+              "Value #A": "Ready",
+              "Value #B": "Failed",
+              "Value #C": "Stuck",
+              "Value #D": "Usually takes"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "decimals": 0,
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Failed"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Stuck"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Usually takes"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "noValue",
+                "value": "—"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "Breakdowns",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 25
+      },
+      "id": 15,
+      "panels": []
+    },
+    {
+      "type": "table",
+      "title": "By CSI driver",
+      "description": "The driver that takes the volume snapshots. Ready and failed are counted over the selected period, stuck right now; rows with problems come first.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 26
+      },
+      "id": 16,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum by (driver) (((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range))))",
+          "instant": true,
+          "format": "table",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum by (driver) (((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range))))",
+          "instant": true,
+          "format": "table",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum by (driver) (max without (instance) (storage_foundation_vcr_pending_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", age!~\"lt_3m|3m_15m\"}))",
+          "instant": true,
+          "format": "table",
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le, driver) (((max_over_time(storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range))))) >= 0",
+          "instant": true,
+          "format": "table",
+          "refId": "D"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum by (driver) ((((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range))) * 1000) or max without (instance) (storage_foundation_vcr_pending_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", age!~\"lt_3m|3m_15m\"}) or (((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range))) * 0))",
+          "instant": true,
+          "format": "table",
+          "refId": "E"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value #E",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value #E": true
+            },
+            "indexByName": {
+              "driver": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "Value #C": 3,
+              "Value #D": 4
+            },
+            "renameByName": {
+              "driver": "Driver",
+              "Value #A": "Ready",
+              "Value #B": "Failed",
+              "Value #C": "Stuck",
+              "Value #D": "Usually takes"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "decimals": 0,
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Failed"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Stuck"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Usually takes"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "noValue",
+                "value": "—"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "type": "table",
+      "title": "By snapshot class",
+      "description": "VolumeSnapshotClass defines the parameters the driver uses to snapshot a volume. Ready and failed are counted over the selected period, stuck right now; rows with problems come first.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$ds_prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 26
+      },
+      "id": 17,
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum by (volume_snapshot_class, driver) (((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range))))",
+          "instant": true,
+          "format": "table",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum by (volume_snapshot_class, driver) (((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range))))",
+          "instant": true,
+          "format": "table",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum by (volume_snapshot_class, driver) (max without (instance) (storage_foundation_vcr_pending_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", age!~\"lt_3m|3m_15m\"}))",
+          "instant": true,
+          "format": "table",
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le, volume_snapshot_class, driver) (((max_over_time(storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_bucket{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range))))) >= 0",
+          "instant": true,
+          "format": "table",
+          "refId": "D"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$ds_prometheus"
+          },
+          "expr": "sum by (volume_snapshot_class, driver) ((((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"failed\"} offset $__range))) * 1000) or max without (instance) (storage_foundation_vcr_pending_objects{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", age!~\"lt_3m|3m_15m\"}) or (((max_over_time(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) unless (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range)) or (increase(storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"}[$__range]) and (storage_foundation_vcr_duration_seconds_count{mode=\"Snapshot\", namespace=~\"$namespace\", driver=~\"$driver\", volume_snapshot_class=~\"$volume_snapshot_class\", result=\"completed\"} offset $__range))) * 0))",
+          "instant": true,
+          "format": "table",
+          "refId": "E"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Value #E",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value #E": true
+            },
+            "indexByName": {
+              "volume_snapshot_class": 0,
+              "driver": 1,
+              "Value #A": 2,
+              "Value #B": 3,
+              "Value #C": 4,
+              "Value #D": 5
+            },
+            "renameByName": {
+              "volume_snapshot_class": "VolumeSnapshotClass",
+              "driver": "Driver",
+              "Value #A": "Ready",
+              "Value #B": "Failed",
+              "Value #C": "Stuck",
+              "Value #D": "Usually takes"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "decimals": 0,
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Failed"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Stuck"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Usually takes"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "noValue",
+                "value": "—"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    }
+  ]
+}
