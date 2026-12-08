@@ -1,0 +1,9 @@
+date: "2026-12-08"
+
+summary: "Узлы с systemd 245 и старше снова завершают обновление: шаг storage-foundation, который маскирует системный `tlshd.service`, больше не падает на них при отсутствии этого юнита."
+
+highlights:
+  - "На узлах с systemd 245 и старше, где нет `tlshd.service`, bashible (агент Deckhouse, настраивающий узлы) больше не повторяет бесконечно шаг `storage-foundation-tlshd-masked.sh`, поэтому узел завершает обновление, а алерт `D8NodeIsNotUpdating` перестаёт срабатывать."
+
+fixes:
+  - "Начиная с v1.2.0 шаг NodeGroupConfiguration `storage-foundation-tlshd-masked.sh` останавливает и маскирует системный `tlshd.service` и пропускает узлы, на которых его нет. Проверка опиралась на код возврата `systemctl list-unit-files tlshd.service`, а ненулевым он для отсутствующего юнита бывает только в systemd 246 и новее. В systemd 245 и старше шаг доходил до `systemctl stop tlshd.service` и падал с ошибкой `Unit tlshd.service not loaded.`, bashible повторял его без конца, узел не завершал обновление, и срабатывал алерт `D8NodeIsNotUpdating`. Теперь шаг ищет юнит в выводе команды, пропускает узлы без `tlshd.service` на любой версии systemd и по-прежнему останавливает и маскирует юнит там, где он установлен."

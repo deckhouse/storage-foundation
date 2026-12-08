@@ -1,0 +1,9 @@
+date: "2026-12-08"
+
+summary: "Nodes running systemd 245 or older finish their update again: the storage-foundation step that masks the host `tlshd.service` no longer fails on them when the unit is absent."
+
+highlights:
+  - "On nodes with systemd 245 or older and without `tlshd.service`, bashible no longer retries the `storage-foundation-tlshd-masked.sh` step forever, so the node finishes its update and `D8NodeIsNotUpdating` stops firing."
+
+fixes:
+  - "Since v1.2.0 the `storage-foundation-tlshd-masked.sh` NodeGroupConfiguration step stops and masks the host `tlshd.service` and skips nodes that do not have it. The check relied on the exit code of `systemctl list-unit-files tlshd.service`, which is non-zero for a missing unit only in systemd 246 and newer. On systemd 245 and older the step went on to `systemctl stop tlshd.service` and failed with `Unit tlshd.service not loaded.`, bashible retried it endlessly, the node never finished its update and the `D8NodeIsNotUpdating` alert fired. The step now looks for the unit in the command output, skips nodes without `tlshd.service` on any systemd version and still stops and masks the unit where it is installed."
