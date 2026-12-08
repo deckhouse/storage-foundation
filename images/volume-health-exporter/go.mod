@@ -3,7 +3,7 @@ module github.com/deckhouse/storage-foundation/images/volume-health-exporter
 go 1.27.4
 
 require (
-	github.com/moby/sys/mountinfo v0.7.2
+	github.com/moby/sys/mountinfo v0.7.4
 	github.com/prometheus/client_golang v1.23.2
 	github.com/prometheus/client_model v0.6.2
 	github.com/prometheus/common v0.66.1
