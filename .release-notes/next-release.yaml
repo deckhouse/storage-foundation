@@ -4,6 +4,9 @@ date: "2026-xx-xx"
 summary: ""
 highlights: []
 
+fixes:
+  - "`tls-handshake-controller` now writes its logs. It never set up a logger, so it printed only `log.SetLogger(...) was never called; logs will not be displayed` and dropped the errors of its reconcile loop."
+
 
 
 

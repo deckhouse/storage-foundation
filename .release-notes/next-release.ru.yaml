@@ -4,6 +4,9 @@ date: "2026-xx-xx"
 summary: ""
 highlights: []
 
+fixes:
+  - "`tls-handshake-controller` теперь пишет логи. Логгер в нём не настраивался, поэтому он выводил только `log.SetLogger(...) was never called; logs will not be displayed` и терял ошибки reconciliation."
+
 
 
 
