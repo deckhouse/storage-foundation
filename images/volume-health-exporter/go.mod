@@ -1,6 +1,6 @@
 module github.com/deckhouse/storage-foundation/images/volume-health-exporter
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/moby/sys/mountinfo v0.7.4
