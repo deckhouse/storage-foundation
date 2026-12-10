@@ -1,0 +1,89 @@
+# iscsid as a Deckhouse Engine system extension: the iSCSI initiator daemon and
+# its administration tool, iscsiadm, for the CSI drivers that attach volumes over
+# iSCSI. On other nodes these come from the distribution; an Engine root carries
+# neither, and its /usr is read-only, so they arrive as a signed sysext that the
+# module requests for every Engine node (templates/engine-sysext/).
+#
+# Built from source rather than taken from a prebuilt package so that every path
+# the daemon writes is under /etc/iscsi, the way distributions lay it out. On an
+# Engine node /etc/iscsi is a symlink into the persistent /var, so the initiator
+# name and the node records survive a reboot: with a new initiator name the
+# storage array no longer recognises the node.
+#
+# The binaries go to /usr/bin, not /usr/sbin: on an Engine root /usr/sbin is a
+# symlink to bin, and a real directory in the extension would hide it.
+{{- $name := "iscsid" }}
+{{- $version := include "get_oss_version_by_id" (list "open-iscsi" $) }}
+---
+{{ include "engine sysext final image" (list $ $name) }}
+---
+image: {{ $.ModuleNamePrefix }}{{ $.ImageName }}-src-artifact
+from: {{ index $.Images "builder/src" }}
+final: false
+secrets:
+- id: SOURCE_REPO
+  value: {{ $.SOURCE_REPO }}
+shell:
+  install:
+  - cd /src
+  - git clone --depth 1 --branch {{ $version }} $(cat /run/secrets/SOURCE_REPO)/open-iscsi/open-iscsi.git .
+  - rm -rf .git
+---
+image: {{ $.ModuleNamePrefix }}{{ $.ImageName }}-artifact
+from: {{ index $.Images "builder/distroless" }}
+final: false
+import:
+- image: {{ $.ModuleNamePrefix }}{{ $.ImageName }}-src-artifact
+  add: /src
+  to: /src
+  before: install
+git:
+- add: {{ $.ImagePath }}/sysext
+  to: /sysext-files
+  stageDependencies:
+    install:
+    - '**/*'
+{{- include "engine sysext sign secrets" $ }}
+shell:
+  beforeInstall:
+  # Build toolchain and the libraries open-iscsi links against. perl only renders
+  # the man pages, which meson builds as part of the install target.
+  - pm install binutils glibc-devel linux-headers gcc gcc-devel make meson ninja-build pkgconf perl
+  - pm install kmod kmod-devel openssl openssl-devel util-linux util-linux-devel zlib zlib-devel xz xz-devel zstd zstd-devel
+  # Packing and signing the image, and ldd for the closure check.
+  - pm install coreutils findutils ldd erofs-utils cryptsetup systemd openssl curl jq
+  install:
+  - cd /src
+  # dbroot: the record database goes next to the configuration, in /etc/iscsi.
+  # isns: target discovery over iSNS is not used by CSI drivers, and turning it
+  # off keeps one more library out of the extension.
+  - |
+    meson setup builddir \
+      --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
+      -Discsi_sbindir=/usr/bin \
+      -Ddbroot=/etc/iscsi \
+      -Drulesdir=/usr/lib/udev/rules.d \
+      -Dno_systemd=true \
+      -Disns=disabled
+  - ninja -C builddir
+  - DESTDIR=/stage ninja -C builddir install
+  # What ships, picked file by file: the daemon, the tool CSI drivers call, the
+  # name generator, and the two libraries the Engine root does not carry.
+  - mkdir -p /sysext/usr/bin /sysext/usr/lib /sysext/usr/lib/systemd/system /sysext/usr/lib/extension-release.d
+  - mkdir -p /sysext/usr/lib/deckhouse-engine
+  - cp -f /stage/usr/bin/iscsid /stage/usr/bin/iscsiadm /stage/usr/bin/iscsi-iname /sysext/usr/bin/
+  - cp -fL /stage/usr/lib/libopeniscsiusr.so.0 /sysext/usr/lib/libopeniscsiusr.so.0
+  - cp -fL /usr/lib/libkmod.so.2 /sysext/usr/lib/libkmod.so.2
+  - mkdir -p /sysext/usr/share/open-iscsi
+  - install -m 0600 /stage/etc/iscsi/iscsid.conf /sysext/usr/share/open-iscsi/iscsid.conf
+  - install -m 0755 /sysext-files/iscsid-prepare /sysext/usr/lib/deckhouse-engine/iscsid-prepare
+  - install -m 0644 /sysext-files/iscsid.service /sysext/usr/lib/systemd/system/iscsid.service
+  - install -m 0644 /sysext-files/extension-release.{{ $name }} /sysext/usr/lib/extension-release.d/extension-release.{{ $name }}
+  - |
+    if readelf -d /sysext/usr/bin/* | grep -qE 'R(UN)?PATH'; then
+      echo "FATAL - a shipped binary carries a build RUNPATH; take it from the install tree, not from builddir" >&2
+      exit 1
+    fi
+{{- include "engine sysext closure check" $name }}
+{{- include "engine sysext pack" $name }}
+{{- include "engine sysext sign" $name }}

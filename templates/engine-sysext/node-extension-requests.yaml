@@ -1,0 +1,39 @@
+{{- /*
+  The iSCSI and multipath daemons for Deckhouse Engine nodes.
+
+  On other nodes iscsid and multipathd come from the distribution. A Deckhouse
+  Engine node has a read-only root that carries neither, so the module delivers
+  them as signed system extensions built in images/iscsid-sysext and
+  images/multipathd-sysext. A NodeExtensionRequest asks node-manager to install
+  an extension; without selectors it applies to every node that installs system
+  extensions, which are exactly the Engine nodes. Nodes of other operating
+  systems are not affected.
+
+  Rendered only on a cluster that knows the NodeExtensionRequest kind: on an
+  older Deckhouse there is nothing to request it from, and there are no Engine
+  nodes either.
+*/ -}}
+{{- if .Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/NodeExtensionRequest" }}
+{{- range $extension := list (dict "name" "iscsid" "image" "iscsidSysext") (dict "name" "multipathd" "image" "multipathdSysext") }}
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: NodeExtensionRequest
+metadata:
+  name: {{ $.Chart.Name }}-{{ $extension.name }}
+  {{- include "helm_lib_module_labels" (list $ (dict "app" $extension.name)) | nindent 2 }}
+spec:
+  extension:
+    kind: SystemExtension
+    # Installed on the node as <name>.raw; the name is also what another
+    # request for the same daemon would collide on.
+    name: {{ $extension.name }}
+    digest: {{ include "helm_lib_module_image_digest" (list $ $extension.image) }}
+    # Where the registry packages proxy pulls the image from: the module's own
+    # repository and the module's path in it. Deckhouse fills registry.base for
+    # a module from a ModuleSource; without it the cluster's main registry is used.
+    {{- with dig "registry" "base" "" $.Values.storageFoundation }}
+    repository: {{ . }}
+    {{- end }}
+    path: {{ $.Chart.Name }}
+{{- end }}
+{{- end }}

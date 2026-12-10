@@ -22,6 +22,9 @@ config:
       - FUZZ_PKG
       - FUZZ_TARGET
       - FUZZ_TIME
+      # The Vault role that signs the Deckhouse Engine system extensions
+      # (.werf/defines/engine-sysext.tmpl). Unset, the extensions build unsigned.
+      - WERF_ENGINE_VAULT_AUTH_ROLE
     allowUncommittedFiles:
       - "base_images.yml"
   secrets:

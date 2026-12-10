@@ -1,0 +1,204 @@
+{{- /*
+  Building blocks of a Deckhouse Engine system extension (systemd-sysext image).
+
+  A Deckhouse Engine node has a read-only, dm-verity protected root. Software the
+  root does not carry reaches the node as a system extension: an erofs image that
+  systemd-sysext overlays onto /usr. The node merges only an image whose verity
+  roothash carries a signature it trusts, and this module asks for its images with
+  a NodeExtensionRequest (templates/engine-sysext/).
+
+  An extension image is built in three steps, one define each:
+
+    "engine sysext closure check"  every shared library the shipped binaries need
+                                   is either in the extension or in the Engine root;
+    "engine sysext pack"           erofs image plus its dm-verity sidecars;
+    "engine sysext sign"           detached PKCS#7 signature of the roothash.
+
+  "engine sysext final image" wraps the result into the image the module publishes.
+
+  The sidecar files are named the way systemd derives them from <name>.raw, with
+  the .raw suffix stripped: <name>.verity, <name>.roothash, <name>.roothash.p7s
+  (build_auxiliary_path() in systemd's src/shared/dissect-image.c). The signature
+  is detached, so the kernel supplies the content itself: the hex roothash straight
+  out of the verity table, which is why the .roothash file carries no trailing
+  newline.
+*/ -}}
+
+{{- /*
+  The final, published image: the extension files at its root and nothing else.
+  Input: (list <ctx> <name>), where <name> is the extension name.
+*/ -}}
+{{- define "engine sysext final image" }}
+{{- $ctx := index . 0 }}
+{{- $name := index . 1 }}
+image: {{ $ctx.ModuleNamePrefix }}{{ $ctx.ImageName }}
+from: scratch
+import:
+- image: {{ $ctx.ModuleNamePrefix }}{{ $ctx.ImageName }}-artifact
+  add: /out
+  to: /
+  includePaths:
+  - {{ $name }}.raw
+  - {{ $name }}.verity
+  - {{ $name }}.roothash
+  - {{ $name }}.roothash.p7s
+  before: setup
+imageSpec:
+  config:
+    labels: { "distro": "deckhouse-engine", "sysext_level": "1.0", "version": "all" }
+    clearUser: true
+    clearWorkingDir: true
+    clearCmd: true
+    clearEntrypoint: true
+    removeEnv: ["/.*/"]
+{{- end }}
+
+{{- /*
+  Fails the build when a binary or plugin in the extension needs a shared library
+  that is neither shipped in the extension's /usr/lib (or a subdirectory of it)
+  nor carried by the Engine root. A node is the wrong place to find that out:
+  the daemon would just fail to start there.
+
+  ROOT_PROVIDES is the list of libraries the Engine root carries. It changes only
+  together with the root image, and when it is stale the check errs on the safe
+  side: it asks to ship a library the root might already have.
+
+  Requires ldd in the build image. Input: the extension name; checks every ELF
+  file under /sysext.
+*/ -}}
+{{- define "engine sysext closure check" }}
+  - |
+    set -eu
+    ROOT_PROVIDES="ld-linux-x86-64.so.2 libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libresolv.so.2 libz.so.1 libzstd.so.1 liblzma.so.5 liblz4.so.1 libmount.so.1 libblkid.so.1 libuuid.so.1 libsmartcols.so.1 libfdisk.so.1 libext2fs.so.2 libcom_err.so.2 libe2p.so.2 libss.so.2 libcrypto.so.3 libssl.so.3 libsystemd.so.0 libudev.so.1 libdevmapper.so.1.02"
+    shipped="$(find /sysext/usr/lib -name '*.so*' -exec basename {} \; | sort -u | tr '\n' ' ')"
+    missing=""
+    for file in $(find /sysext -type f); do
+      head -c 4 "${file}" | grep -q 'ELF' || continue
+      for entry in $(LD_LIBRARY_PATH=/sysext/usr/lib ldd "${file}" 2>/dev/null | awk '{print $1}'); do
+        soname="${entry##*/}"
+        case "${soname}" in *.so|*.so.*) ;; *) continue ;; esac
+        [ "${soname}" = "linux-vdso.so.1" ] && continue
+        case " ${shipped} " in *" ${soname} "*) continue ;; esac
+        case " ${ROOT_PROVIDES} " in *" ${soname} "*) continue ;; esac
+        missing="${missing} ${file#/sysext}:${soname}"
+      done
+    done
+    if [ -n "${missing}" ]; then
+      echo "FATAL - {{ . }}: these libraries are neither in the extension nor in the Engine root:${missing}" >&2
+      echo "Ship them with the extension, or add them to ROOT_PROVIDES if the root really carries them." >&2
+      exit 1
+    fi
+    echo "{{ . }}: library closure checked - the extension is self-contained against the Engine root"
+{{- end }}
+
+{{- /*
+  Packs /sysext into /out/<name>.raw (erofs) and writes its dm-verity sidecars.
+  The fixed label and UUID keep the image reproducible: the same tree gives the
+  same roothash. Input: the extension name.
+*/ -}}
+{{- define "engine sysext pack" }}
+  - mkdir -p /out
+  - mkfs.erofs -L _sysext -U 00000000-0000-0000-0000-000000000000 -T 0 --all-root -z lzma,9 /out/{{ . }}.raw /sysext/
+  - veritysetup format /out/{{ . }}.raw /out/{{ . }}.verity --root-hash-file=/tmp/roothash.txt
+  - tr -d ' \n' < /tmp/roothash.txt > /out/{{ . }}.roothash
+  - veritysetup verify /out/{{ . }}.raw /out/{{ . }}.verity "$(cat /out/{{ . }}.roothash)"
+{{- end }}
+
+{{- /*
+  Build secrets the signing step reads. Rendered only when signing is on, so a
+  local build needs none of them.
+*/ -}}
+{{- define "engine sysext sign secrets" }}
+  {{- if env "WERF_ENGINE_VAULT_AUTH_ROLE" "" }}
+secrets:
+- id: VAULT_ADDR
+  env: VAULT_ADDR
+- id: WERF_VAULT_AUTH_JWT
+  env: WERF_VAULT_AUTH_JWT
+  {{- end }}
+{{- end }}
+
+{{- /*
+  Signs /out/<name>.roothash with the Deckhouse Engine signing key held in Vault
+  (Transit engine) and writes /out/<name>.roothash.p7s.
+
+  WERF_ENGINE_VAULT_AUTH_ROLE names the Vault role the CI job logs in with, using
+  its id_token (WERF_VAULT_AUTH_JWT). Every CI build that publishes the module
+  sets it, merge request builds included (.engine_sysext_signing in
+  .gitlab-ci.yml). Without the variable, as in a local build, the image ships
+  unsigned: it builds, but an Engine node refuses to merge it.
+
+  The job's id_token is passed in as is: it lives as long as the job, while a
+  Vault token of the role lives minutes, so the login happens at signing.
+
+  Input: the extension name. Requires curl, jq, openssl and systemd (for
+  systemd-keyutil, which builds the PKCS#7 from the signer certificate and the
+  raw signature) in the build image.
+*/ -}}
+{{- define "engine sysext sign" }}
+  {{- $name := . }}
+  {{- $role := env "WERF_ENGINE_VAULT_AUTH_ROLE" "" }}
+  {{- if $role }}
+  - |
+    set -eo pipefail
+
+    # The Transit key and its leaf certificate, pinned by serial. They rotate
+    # together: the leaf must match the key, so both lines change at once.
+    SIGN_KEY="dh-engine-2026-sep"
+    SIGN_KEY_PATH="dh-engine-signer/sign/${SIGN_KEY}/sha2-256"
+    SIGNER_CERT_PATH="dh-engine-root-pki/cert/37:8b:81:ed:09:15:ba:a1:76:5c:cb:58:55:c0:a4:49:45:3e:23:e3"
+
+    VAULT_ADDR="$(cat /run/secrets/VAULT_ADDR)"
+    vault() {
+      # $1 - method, $2 - path, $3 - JSON body (optional). Prints the response body,
+      # fails on any HTTP error with Vault's own error text.
+      curl --silent --show-error --fail-with-body --request "$1" \
+        ${VAULT_TOKEN:+--header "X-Vault-Token: ${VAULT_TOKEN}"} \
+        ${3:+--header "Content-Type: application/json" --data "$3"} \
+        "${VAULT_ADDR}/v1/$2"
+    }
+
+    VAULT_TOKEN="$(vault POST auth/fox/login \
+      "$(jq -cn --arg role "{{ $role }}" --rawfile jwt /run/secrets/WERF_VAULT_AUTH_JWT '{role: $role, jwt: ($jwt | rtrimstr("\n"))}')" \
+      | jq -er .auth.client_token)"
+
+    vault GET "${SIGNER_CERT_PATH}" | jq -er .data.certificate > /tmp/engine-signer.pem
+    openssl x509 -in /tmp/engine-signer.pem -noout -subject -issuer
+
+    openssl dgst -sha256 -binary /out/{{ $name }}.roothash > /tmp/roothash.digest
+    SIGNATURE="$(vault POST "${SIGN_KEY_PATH}" \
+      "$(jq -cn --arg input "$(base64 < /tmp/roothash.digest | tr -d '\n')" '{input: $input, prehashed: true, signature_algorithm: "pkcs1v15"}')" \
+      | jq -er .data.signature)"
+    printf '%s' "${SIGNATURE#vault:v*:}" | base64 -d > /tmp/roothash.sig
+
+    # A refused signature leaves an empty file, and everything below would succeed
+    # on one: the PKCS#7 wrapper takes it, and the verification below reads back
+    # what was just written. The build has to stop here, next to the Vault error.
+    if [ ! -s /tmp/roothash.sig ]; then
+      echo "signing with transit key ${SIGN_KEY} produced no signature; see the Vault error above" >&2
+      exit 1
+    fi
+
+    # The pinned serial and the transit key rotate together, and nothing else says
+    # they still belong to each other.
+    openssl x509 -in /tmp/engine-signer.pem -pubkey -noout > /tmp/engine-signer.pub
+    if ! openssl pkeyutl -verify -pubin -inkey /tmp/engine-signer.pub -in /tmp/roothash.digest \
+         -sigfile /tmp/roothash.sig -pkeyopt digest:sha256 >/dev/null 2>&1; then
+      echo "the pinned certificate does not verify the signature of transit key ${SIGN_KEY}" >&2
+      exit 1
+    fi
+
+    /usr/lib/systemd/systemd-keyutil pkcs7 \
+      --certificate=/tmp/engine-signer.pem \
+      --signature=/tmp/roothash.sig \
+      --hash-algorithm=sha256 \
+      --output=/out/{{ $name }}.roothash.p7s
+
+    # systemd-sysext merges an extension without verity when verity cannot be set
+    # up, so an unchecked signature would go unnoticed until it matters.
+    openssl smime -verify -inform der -in /out/{{ $name }}.roothash.p7s -content /out/{{ $name }}.roothash -noverify -out /dev/null
+    echo "signed roothash of {{ $name }} - $(cat /out/{{ $name }}.roothash)"
+  {{- else }}
+  - echo "WERF_ENGINE_VAULT_AUTH_ROLE is not set - shipping {{ $name }} without a roothash signature"
+  {{- end }}
+{{- end }}

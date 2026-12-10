@@ -1,0 +1,137 @@
+# multipathd as a Deckhouse Engine system extension: the device-mapper multipath
+# daemon with multipath, kpartx and mpathpersist, for the CSI drivers of SAN
+# arrays that reach a volume over several paths. On other nodes these come from
+# the distribution; an Engine root carries none of them, and its /usr is
+# read-only, so they arrive as a signed sysext that the module requests for every
+# Engine node (templates/engine-sysext/). The kernel side (dm-multipath, the
+# path selectors and the SCSI device handlers) is built into the Engine kernel.
+#
+# Built from source so that the state paths are the standard ones. The Makefile
+# derives them from etc_prefix, which defaults to prefix: a build with
+# prefix=/usr alone puts the configuration and the wwids/bindings files under
+# /usr/etc, read-only inside a sysext. etc_prefix is therefore set empty, and the
+# daemon keeps its state in /etc/multipath, which on an Engine node is a symlink
+# into the persistent /var. Losing the bindings file renames every mpath device.
+#
+# /etc/multipath.conf itself stays absent: /etc is read-only on an Engine node.
+# multipathd then runs on its built-in defaults (find_multipaths "strict": only
+# devices already known in /etc/multipath/wwids are taken over, so local disks
+# are left alone) and reads configuration fragments from /etc/multipath/conf.d,
+# where a CSI driver puts the settings for its array.
+#
+# The binaries go to /usr/bin, not /usr/sbin: on an Engine root /usr/sbin is a
+# symlink to bin, and a real directory in the extension would hide it.
+{{- $name := "multipathd" }}
+{{- $version := include "get_oss_version_by_id" (list "multipath-tools" $) }}
+---
+{{ include "engine sysext final image" (list $ $name) }}
+---
+image: {{ $.ModuleNamePrefix }}{{ $.ImageName }}-src-artifact
+from: {{ index $.Images "builder/src" }}
+final: false
+secrets:
+- id: SOURCE_REPO
+  value: {{ $.SOURCE_REPO }}
+shell:
+  install:
+  - cd /src
+  - git clone --depth 1 --branch {{ $version }} $(cat /run/secrets/SOURCE_REPO)/opensvc/multipath-tools.git .
+  - rm -rf .git
+---
+image: {{ $.ModuleNamePrefix }}{{ $.ImageName }}-artifact
+from: {{ index $.Images "builder/distroless" }}
+final: false
+import:
+- image: {{ $.ModuleNamePrefix }}{{ $.ImageName }}-src-artifact
+  add: /src
+  to: /src
+  before: install
+git:
+- add: {{ $.ImagePath }}/sysext
+  to: /sysext-files
+  stageDependencies:
+    install:
+    - '**/*'
+{{- include "engine sysext sign secrets" $ }}
+shell:
+  beforeInstall:
+  - pm install binutils glibc-devel linux-headers gcc gcc-devel make pkgconf
+  - pm install lvm2 lvm2-devel udev udev-devel userspace-rcu userspace-rcu-devel libaio libaio-devel util-linux util-linux-devel libgcc
+  # Packing and signing the image, and ldd for the closure check.
+  - pm install coreutils findutils ldd erofs-utils cryptsetup systemd openssl curl jq
+  install:
+  - cd /src
+  # SYSTEMD empty: no sd_notify and no systemd units; the unit is ours.
+  # READLINE empty: the interactive multipathc shell is not shipped.
+  # ENABLE_LIBDMMP=0: the libdmmp API library is not used, and it pulls in json-c.
+  # runtimedir: the Makefile guesses it from the build host's /var/run.
+  - |
+    cat > /tmp/make-vars <<'EOF'
+    prefix=/usr
+    etc_prefix=
+    bindir=/usr/bin
+    LIB=lib
+    runtimedir=/run
+    SYSTEMD=
+    READLINE=
+    ENABLE_LIBDMMP=0
+    EOF
+  - make -j"$(nproc)" $(cat /tmp/make-vars)
+  - make $(cat /tmp/make-vars) DESTDIR=/stage install
+  # The paths the tools were built with are what the node will use, so check
+  # them here rather than on the node.
+  - |
+    built="/stage/usr/bin/multipathd /stage/usr/bin/multipath /stage/usr/lib/libmultipath.so.0 /stage/usr/lib/libmpathutil.so.0 /stage/usr/lib/libmpathcmd.so.0"
+    for path in /etc/multipath.conf /etc/multipath/conf.d /etc/multipath/bindings /etc/multipath/wwids /run/multipathd.socket; do
+      if ! cat ${built} | grep -qaF "${path}"; then
+        echo "FATAL - multipath-tools was not built with ${path}; check the make variables above" >&2
+        exit 1
+      fi
+    done
+    if cat ${built} | grep -qaF /usr/etc/multipath; then
+      echo "FATAL - multipath-tools was built with its state under /usr/etc, read-only in a sysext" >&2
+      exit 1
+    fi
+  # What ships, picked file by file.
+  - mkdir -p /sysext/usr/bin /sysext/usr/lib/multipath /sysext/usr/lib/udev/rules.d /sysext/usr/lib/systemd/system
+  - mkdir -p /sysext/usr/lib/extension-release.d /sysext/usr/lib/deckhouse-engine
+  - cp -f /stage/usr/bin/multipathd /stage/usr/bin/multipath /stage/usr/bin/kpartx /stage/usr/bin/mpathpersist /sysext/usr/bin/
+  - |
+    for soname in libmultipath.so.0 libmpathutil.so.0 libmpathcmd.so.0 libmpathpersist.so.0; do
+      cp -fL "/stage/usr/lib/${soname}" "/sysext/usr/lib/${soname}"
+    done
+  # Path checkers, prioritizers and the foreign NVMe library, loaded by name at runtime.
+  - cp -f /stage/usr/lib/multipath/*.so /sysext/usr/lib/multipath/
+  # Libraries from the build image the Engine root does not carry. The closure
+  # check below is what catches this list going stale.
+  - |
+    for soname in liburcu.so.8 liburcu-common.so.8 libaio.so.1 libgcc_s.so.1; do
+      cp -fL "/usr/lib/${soname}" "/sysext/usr/lib/${soname}"
+    done
+  # The udev rules mark multipath member devices so that nothing else (LVM,
+  # filesystem probing) claims them, and create the partition mappings with
+  # kpartx. modules-load.d and tmpfiles.d are not shipped: dm-multipath is built
+  # into the Engine kernel, and multipathd-prepare creates the runtime directory.
+  - cp -f /stage/usr/lib/udev/rules.d/*.rules /sysext/usr/lib/udev/rules.d/
+  - cp -f /stage/usr/lib/udev/kpartx_id /sysext/usr/lib/udev/kpartx_id
+  - |
+    set -eu
+    install -m 0755 "$(command -v dmsetup)" /sysext/usr/bin/dmsetup
+    for rule in 10-dm.rules 13-dm-disk.rules 95-dm-notify.rules; do
+      src="$(find /usr/lib/udev/rules.d /lib/udev/rules.d -name "${rule}" 2>/dev/null | head -n 1)"
+      if [ -z "${src}" ]; then
+        echo "FATAL - the build image carries no ${rule}" >&2
+        exit 1
+      fi
+      sed -E 's#(/usr)?/s?bin/dmsetup#/usr/bin/dmsetup#g' "${src}" > "/sysext/usr/lib/udev/rules.d/${rule}"
+      if grep -qE '\(DM_EXEC\)|/sbin/dmsetup' "/sysext/usr/lib/udev/rules.d/${rule}"; then
+        echo "FATAL - ${rule} still names dmsetup somewhere other than /usr/bin" >&2
+        exit 1
+      fi
+    done
+  - install -m 0755 /sysext-files/multipathd-prepare /sysext/usr/lib/deckhouse-engine/multipathd-prepare
+  - install -m 0644 /sysext-files/multipathd.service /sysext/usr/lib/systemd/system/multipathd.service
+  - install -m 0644 /sysext-files/extension-release.{{ $name }} /sysext/usr/lib/extension-release.d/extension-release.{{ $name }}
+{{- include "engine sysext closure check" $name }}
+{{- include "engine sysext pack" $name }}
+{{- include "engine sysext sign" $name }}

@@ -1,0 +1,25 @@
+# The Open-iSCSI initiator daemon. CSI drivers that attach volumes over iSCSI
+# call iscsiadm on the node, and iscsiadm needs this daemon running.
+#
+# Deliberately without a single Condition. The node agent starts every unit it
+# finds in an extension and treats a unit that systemd skipped over an unmet
+# condition as pending, which holds the node's configuration rollout back.
+[Unit]
+Description=Open-iSCSI initiator daemon
+After=network.target
+
+[Service]
+# The daemon is built without systemd support, so it cannot report readiness;
+# in the foreground (-f) it is ready once it has bound its control socket, which
+# happens before the first iscsiadm call can arrive.
+Type=simple
+ExecStartPre=/usr/lib/deckhouse-engine/iscsid-prepare
+ExecStart=/usr/bin/iscsid -f
+# The iSCSI sessions live in the kernel and outlive the daemon, so a restart
+# does not detach volumes from running pods; the daemon resumes managing them.
+KillMode=mixed
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=node.target

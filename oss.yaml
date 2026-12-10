@@ -102,3 +102,17 @@
   license: Apache License 2.0
   id: data-source-validator
   version: 3b807a2775747d819e8342b4ddaeac911c3c7ee2
+
+- name: open-iscsi
+  link: https://github.com/open-iscsi/open-iscsi
+  description: iSCSI initiator (iscsid, iscsiadm). Built from source into the iscsid system extension for Deckhouse Engine nodes (images/iscsid-sysext).
+  license: GPL-2.0
+  id: open-iscsi
+  version: 2.1.11
+
+- name: multipath-tools
+  link: https://github.com/opensvc/multipath-tools
+  description: Device-mapper multipath tools (multipathd, multipath, kpartx). Built from source into the multipathd system extension for Deckhouse Engine nodes (images/multipathd-sysext).
+  license: LGPL-2.0-only
+  id: multipath-tools
+  version: 0.14.5

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Copyright 2026 Flant JSC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Gives the node its iSCSI initiator name and the stock iscsid.conf, once. On
+# other systems the package installation creates both; an Engine node has no
+# installation step. Without the name iscsid still starts, with only a warning,
+# and every login to a target fails afterwards. Without iscsid.conf the daemon
+# runs on the same built-in values, but CSI drivers that read the file (CHAP
+# settings) find no iSCSI initiator on the node.
+#
+# An existing name is never rewritten: it is the node's identity towards the
+# storage arrays, and with a new one they no longer recognise the node.
+set -eu
+
+CONF=/etc/iscsi/iscsid.conf
+if [ ! -e "${CONF}" ]; then
+    if ! cp /usr/share/open-iscsi/iscsid.conf "${CONF}.tmp" 2>/dev/null; then
+        echo "cannot write ${CONF}: on an Engine root /etc/iscsi must lead into the persistent /var" >&2
+        exit 1
+    fi
+    chmod 0600 "${CONF}.tmp"
+    mv -f "${CONF}.tmp" "${CONF}"
+    echo "installed the stock ${CONF}"
+fi
+
+FILE=/etc/iscsi/initiatorname.iscsi
+
+if grep -q '^InitiatorName=.' "${FILE}" 2>/dev/null; then
+    exit 0
+fi
+
+name="$(/usr/bin/iscsi-iname)"
+# Written to a temporary file and renamed, so a crash in between never leaves
+# an empty name behind.
+if ! printf 'InitiatorName=%s\n' "${name}" 2>/dev/null > "${FILE}.tmp"; then
+    echo "cannot write ${FILE}: on an Engine root /etc/iscsi must lead into the persistent /var" >&2
+    exit 1
+fi
+chmod 0644 "${FILE}.tmp"
+mv -f "${FILE}.tmp" "${FILE}"
+echo "generated the initiator name of this node: ${name}"

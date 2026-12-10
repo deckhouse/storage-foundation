@@ -1,0 +1,26 @@
+# The device-mapper multipath daemon. It assembles the paths to a SAN volume into
+# one /dev/mapper device, watches them, and fails over between them.
+#
+# Deliberately without a single Condition, unlike the upstream unit. The node
+# agent starts every unit it finds in an extension and treats a unit that
+# systemd skipped over an unmet condition as pending, which holds the node's
+# configuration rollout back.
+[Unit]
+Description=Device-Mapper Multipath Device Controller
+After=systemd-udevd.service
+
+[Service]
+# Built without systemd support, so the daemon cannot report readiness; in the
+# foreground (-d) it is ready once it has bound its control socket.
+Type=simple
+ExecStartPre=/usr/lib/deckhouse-engine/multipathd-prepare
+# -s: no timestamps in the log, the journal adds its own.
+ExecStart=/usr/bin/multipathd -d -s
+ExecReload=/usr/bin/multipathd reconfigure
+# One thread per path checker; a large SAN easily exceeds the default limit.
+TasksMax=infinity
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=node.target
