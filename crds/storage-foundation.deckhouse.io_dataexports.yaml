@@ -86,6 +86,12 @@ spec:
                 - kind
                 - name
                 type: object
+                x-kubernetes-validations:
+                - message: spec.targetRef must not reference a bare cluster-scoped
+                    VolumeSnapshotContent; reference a namespaced snapshot resource
+                    instead
+                  rule: '!((has(self.group) && self.group == ''snapshot.storage.k8s.io'')
+                    && self.kind == ''VolumeSnapshotContent'')'
               ttl:
                 description: 'Time-to-live duration after the last user request. Acceptable
                   values: <number>s, <number>m, <number>h. For example, 5m, 2h45m,

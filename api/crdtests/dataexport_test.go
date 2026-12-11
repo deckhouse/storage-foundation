@@ -59,6 +59,24 @@ func TestDataExportCreate(t *testing.T) {
 		{name: "PersistentVolumeClaim", de: pvcExport},
 		{name: "VolumeSnapshot", de: snapshotExport},
 		{
+			name: "bare VolumeSnapshotContent",
+			de: func(namespace, name string) *v1alpha1.DataExport {
+				de := snapshotExport(namespace, name)
+				de.Spec.TargetRef.Kind = "VolumeSnapshotContent"
+				return de
+			},
+			wantErr: []string{"spec.targetRef", "must not reference a bare cluster-scoped VolumeSnapshotContent"},
+		},
+		{
+			name: "same kind in a different group",
+			de: func(namespace, name string) *v1alpha1.DataExport {
+				de := snapshotExport(namespace, name)
+				de.Spec.TargetRef.Group = "example.com"
+				de.Spec.TargetRef.Kind = "VolumeSnapshotContent"
+				return de
+			},
+		},
+		{
 			name: "published through the console",
 			de: func(namespace, name string) *v1alpha1.DataExport {
 				de := pvcExport(namespace, name)

@@ -126,6 +126,7 @@ type DataExportSpec struct {
 // targets remain special-cased. A bare cluster-scoped VolumeSnapshotContent is rejected (cross-namespace
 // exfiltration).
 // +k8s:deepcopy-gen=true
+// +kubebuilder:validation:XValidation:rule="!((has(self.group) && self.group == 'snapshot.storage.k8s.io') && self.kind == 'VolumeSnapshotContent')",message="spec.targetRef must not reference a bare cluster-scoped VolumeSnapshotContent; reference a namespaced snapshot resource instead"
 type DataExportTargetRefSpec struct {
 	// API group of the target object ("" / omitted for the core group, e.g.
 	// for PersistentVolumeClaim).

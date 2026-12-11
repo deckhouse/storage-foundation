@@ -70,8 +70,8 @@ var VRRExecutorNamespaces = []string{
 var AllowedProvisioners = []string{}
 
 var WebhookConfigurationsToDelete = []string{
-	// ValidatingWebhookConfiguration for DataExport (templates/webhooks/dataexport-validation.yaml).
-	// Removed on module deletion so the API server stops calling the webhooks service once it is gone.
+	// A legacy DataExport webhook configuration may remain after an interrupted upgrade.
+	// Remove it when uninstalling so the API server does not call a missing service.
 	ModuleNamespace + "-dataexport-validation",
 }
 

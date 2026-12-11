@@ -23,12 +23,10 @@ import (
 	"github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/sds-common-lib/logger/kwhlogger"
 	snapv1 "github.com/deckhouse/storage-foundation/api/snapshot/v1"
-	dev1alpha1 "github.com/deckhouse/storage-foundation/api/v1alpha1"
 )
 
 const (
 	VolumeSnapshotMutatorID = "volumeSnapshotMutation"
-	DataExportValidatorID   = "dataExportValidation"
 )
 
 func Handlers(l logger.Logger) (map[string]http.Handler, error) {
@@ -39,12 +37,7 @@ func Handlers(l logger.Logger) (map[string]http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating the VolumeSnapshot mutator: %w", err)
 	}
-	de, err := NewValidatingWebhookHandler(DataExportValidateFunc(), DataExportValidatorID, &dev1alpha1.DataExport{}, kwhLog)
-	if err != nil {
-		return nil, fmt.Errorf("creating the DataExport validator: %w", err)
-	}
 	return map[string]http.Handler{
 		"/volume-snapshot-mutate": vs,
-		"/dataexport-validate":    de,
 	}, nil
 }
