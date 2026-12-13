@@ -8,10 +8,10 @@ require (
 	github.com/google/cel-go v0.29.2
 	github.com/kubernetes-csi/external-snapshotter/client/v6 v6.3.0
 	github.com/slok/kubewebhook/v2 v2.7.0
-	k8s.io/api v0.37.3
-	k8s.io/apiextensions-apiserver v0.37.3
-	k8s.io/apimachinery v0.37.3
-	k8s.io/client-go v0.37.3
+	k8s.io/api v0.37.4
+	k8s.io/apiextensions-apiserver v0.37.4
+	k8s.io/apimachinery v0.37.4
+	k8s.io/client-go v0.37.4
 	sigs.k8s.io/controller-runtime v0.25.3
 )
 
