@@ -59,7 +59,7 @@
             ```
 
     - alert: D8SnapshotControllerPodIsNotReady
-      expr: min by (pod) (kube_pod_status_ready{condition="true", namespace="d8-storage-foundation", pod=~"snapshot-controller-.*"}) != 1
+      expr: min by (pod) (kube_pod_status_ready{condition="true", namespace="d8-storage-foundation", pod=~"snapshot-controller-.*"} unless on (namespace, pod) (kube_pod_status_phase{namespace="d8-storage-foundation", pod=~"snapshot-controller-.*", phase=~"Failed|Succeeded"} == 1)) != 1
       for: 10m
       labels:
         severity_level: "8"
