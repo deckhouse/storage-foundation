@@ -16,3 +16,7 @@ final: false
 shell:
   install:
     - pm install coreutils ca-certificates cosign=2.6.5 jq curl bash
+---
+image: fuzz-golang-toolchain
+from: {{ index $.Images "builder/golang" }}
+final: false
