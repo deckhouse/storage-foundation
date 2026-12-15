@@ -132,7 +132,7 @@ func TestBundleIsDeduplicatedAndDeterministic(t *testing.T) {
 }
 
 func TestSnapshotManifestV1(t *testing.T) {
-	files, checksum, err := buildSnapshot([]byte("ca"), nil, nil)
+	files, checksum, err := buildSnapshot([]byte("ca"), nil, nil, TLSHDDebug{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestSnapshotManifestV1(t *testing.T) {
 	if len(got.Files) != 2 || got.Files[ManifestKey] != "" {
 		t.Fatalf("unexpected files map: %#v", got.Files)
 	}
-	files2, checksum2, err := buildSnapshot([]byte("ca"), []byte("cert"), []byte("key"))
+	files2, checksum2, err := buildSnapshot([]byte("ca"), []byte("cert"), []byte("key"), TLSHDDebug{})
 	if err != nil {
 		t.Fatal(err)
 	}

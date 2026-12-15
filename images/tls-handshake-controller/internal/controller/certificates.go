@@ -133,7 +133,7 @@ func validateIdentity(certPEM, keyPEM []byte, now time.Time) error {
 	return nil
 }
 
-func config(hasIdentity bool) []byte {
+func config(hasIdentity bool, debug TLSHDDebug) []byte {
 	var b strings.Builder
 	b.WriteString("[authenticate]\n\n")
 	b.WriteString("[authenticate.client]\n")
@@ -144,5 +144,6 @@ func config(hasIdentity bool) []byte {
 	}
 	b.WriteString("\n[authenticate.server]\n")
 	b.WriteString("x509.truststore=/etc/tlshd-runtime/ca-bundle.pem\n")
+	b.WriteString(debug.section())
 	return []byte(b.String())
 }

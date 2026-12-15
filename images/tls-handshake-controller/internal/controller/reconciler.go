@@ -42,6 +42,8 @@ type Reconciler struct {
 	Reader    client.Reader
 	Now       func() time.Time
 	Publisher *ModuleStatusPublisher
+	// TLSHDDebug is written into the [debug] section of the tlshd.conf it renders.
+	TLSHDDebug TLSHDDebug
 }
 
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
@@ -112,7 +114,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 	if managedReady {
 		identityCert, identityKey, identityErr = r.identity(ctx, now)
 	}
-	data, checksum, err := buildSnapshot(bundle(all), identityCert, identityKey)
+	data, checksum, err := buildSnapshot(bundle(all), identityCert, identityKey, r.TLSHDDebug)
 	if err != nil {
 		return ctrl.Result{}, err
 	}

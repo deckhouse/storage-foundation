@@ -347,8 +347,8 @@ func (r *runner) reload(cmd *exec.Cmd, mounted *manifest) bool {
 func (r *runner) start(mounted *manifest) {
 	r.stopChild()
 	cmd := exec.Command(r.binary, "-s", "-c", filepath.Join(r.dir, "tlshd.conf"))
-	var stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = os.Stdout, io.MultiWriter(os.Stderr, &stderr)
+	stderr := &tailBuffer{limit: stderrTailLimit}
+	cmd.Stdout, cmd.Stderr = os.Stdout, io.MultiWriter(os.Stderr, stderr)
 	if err := cmd.Start(); err != nil {
 		r.setState(false, stateFailed, "start-failed", "")
 		log.Printf("start tlshd: %v", err)
@@ -372,7 +372,7 @@ func (r *runner) start(mounted *manifest) {
 	r.mu.Unlock()
 	r.setNodeUnsupported(false)
 	log.Printf("tlshd started with checksum %s", mounted.Checksum)
-	go func(stderr *bytes.Buffer) {
+	go func(stderr *tailBuffer) {
 		err := <-done
 		r.mu.Lock()
 		if r.cmd == cmd {
@@ -384,7 +384,40 @@ func (r *runner) start(mounted *manifest) {
 		}
 		r.mu.Unlock()
 		log.Printf("tlshd exited: %v", err)
-	}(&stderr)
+	}(stderr)
+}
+
+// stderrTailLimit bounds how much of the tlshd stderr stream the wrapper keeps
+// to classify an exit. tlshd runs for the lifetime of the pod and its debug
+// output is unbounded, while the exit reason is printed right before it exits.
+const stderrTailLimit = 64 << 10
+
+// tailBuffer is an io.Writer that keeps only the last limit bytes written.
+type tailBuffer struct {
+	mu    sync.Mutex
+	limit int
+	buf   []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	n := len(p)
+	if n >= t.limit {
+		t.buf = append(t.buf[:0], p[n-t.limit:]...)
+		return n, nil
+	}
+	if drop := len(t.buf) + n - t.limit; drop > 0 {
+		t.buf = append(t.buf[:0], t.buf[drop:]...)
+	}
+	t.buf = append(t.buf, p...)
+	return n, nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
 }
 
 func childExitReason(stderr string) string {

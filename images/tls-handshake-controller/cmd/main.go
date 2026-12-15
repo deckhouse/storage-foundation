@@ -62,7 +62,8 @@ func main() {
 		panic(err)
 	}
 	publisher := &controller.ModuleStatusPublisher{Client: mgr.GetClient(), Reader: mgr.GetAPIReader()}
-	if err := (&controller.Reconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Publisher: publisher}).SetupWithManager(mgr); err != nil {
+	tlshdDebug := controller.TLSHDDebugFor(logger.VerbosityFromEnv(logger.InfoLevel))
+	if err := (&controller.Reconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Publisher: publisher, TLSHDDebug: tlshdDebug}).SetupWithManager(mgr); err != nil {
 		panic(err)
 	}
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {

@@ -24,6 +24,29 @@ During an upgrade, keep the compatibility order documented by the consumer modul
 release before transferring ownership to `storage-foundation`; roll back the ownership release before removing the
 bridge. Existing mounts do not require `tlshd`, but every new TLS or mTLS mount does.
 
+### Detailed `tlshd` logs
+
+`tlshd` follows the module [`logLevel`](configuration.html#parameters-loglevel) setting. Do not edit the
+`tlshd-runtime` Secret or the `tlshd` DaemonSet: the module overwrites them. To investigate failing handshakes, raise
+the level in the module configuration:
+
+```bash
+d8 k patch moduleconfig storage-foundation --type merge -p '{"spec":{"settings":{"logLevel":"DEBUG"}}}'
+d8 k -n d8-storage-foundation logs daemonset/tlshd -f
+```
+
+| `logLevel` | `tlshd` output |
+|---|---|
+| `ERROR`, `WARN`, `INFO` (default) | Default: start, configuration reloads and errors. |
+| `DEBUG` | Adds the outcome of every handshake with the peer address, received TLS alerts, details of the peer certificates and the trust store and key files `tlshd` loads (file names only). |
+| `TRACE` | Adds the GnuTLS handshake messages up to GnuTLS log level 4, such as the certificate authorities the server requests. |
+
+The change takes effect without restarting `tlshd`: the module rewrites the configuration, each node reloads it once the
+kubelet has delivered the update (usually within a minute), and the next handshake uses the new level. Handshakes in
+progress finish with the previous level. Private keys and TLS session secrets are not written at any level, but `DEBUG`
+and `TRACE` include peer addresses and certificate subjects. Return the level to `INFO` when the investigation is
+finished.
+
 ## HTTP client authentication
 
 To transfer data over HTTP, first create a DataExport or DataImport in the user's namespace as described in

@@ -30,11 +30,11 @@ type manifest struct {
 	Files    map[string]string `json:"files"`
 }
 
-func buildSnapshot(bundle, cert, key []byte) (map[string][]byte, string, error) {
+func buildSnapshot(bundle, cert, key []byte, debug TLSHDDebug) (map[string][]byte, string, error) {
 	if (len(cert) == 0) != (len(key) == 0) {
 		return nil, "", errors.New("client certificate and private key must be supplied together")
 	}
-	files := map[string][]byte{BundleKey: bundle, ConfigKey: config(len(cert) != 0)}
+	files := map[string][]byte{BundleKey: bundle, ConfigKey: config(len(cert) != 0, debug)}
 	if len(cert) != 0 && len(key) != 0 {
 		files[ClientCertificateKey] = cert
 		files[ClientPrivateKeyKey] = key

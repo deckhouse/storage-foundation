@@ -7,6 +7,9 @@ highlights: []
 fixes:
   - "`tls-handshake-controller` теперь пишет логи. Логгер в нём не настраивался, поэтому он выводил только `log.SetLogger(...) was never called; logs will not be displayed` и терял ошибки reconciliation."
 
+improvements:
+  - "Параметр модуля `logLevel` теперь управляет и `tlshd`: при `DEBUG` в журнал пишется результат каждого рукопожатия kernel TLS, полученные TLS-alert и загружаемые сертификаты, при `TRACE` — дополнительно журнал рукопожатия GnuTLS. Изменение применяется на узлах без перезапуска `tlshd`; при `INFO` вывод прежний. `tls-handshake-controller` также следует `logLevel`."
+
 
 
 

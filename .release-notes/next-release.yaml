@@ -7,6 +7,9 @@ highlights: []
 fixes:
   - "`tls-handshake-controller` now writes its logs. It never set up a logger, so it printed only `log.SetLogger(...) was never called; logs will not be displayed` and dropped the errors of its reconcile loop."
 
+improvements:
+  - "The module `logLevel` setting now also controls `tlshd`: `DEBUG` logs the outcome of every kernel TLS handshake, received TLS alerts and the loaded certificates, `TRACE` adds the GnuTLS handshake log. The change is applied on the nodes without restarting `tlshd`; `INFO` keeps the previous output. `tls-handshake-controller` follows `logLevel` as well."
+
 
 
 

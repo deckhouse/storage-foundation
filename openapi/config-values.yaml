@@ -8,7 +8,13 @@ properties:
       - INFO
       - DEBUG
       - TRACE
-    description: Logging level for the module components.
+    description: |
+      Logging level for the module components.
+
+      The level also controls the diagnostics of `tlshd`, the kernel TLS handshake service: `DEBUG` makes it log the
+      outcome of every handshake, received TLS alerts and the certificates it loads, and `TRACE` adds the GnuTLS
+      handshake log. `ERROR`, `WARN` and `INFO` keep `tlshd` at its default output. Private keys and session secrets
+      are not logged at any level.
     default: INFO
   highAvailability:
     type: boolean

@@ -103,6 +103,49 @@ func TestChildExitReason(t *testing.T) {
 	}
 }
 
+func TestTailBufferKeepsOnlyTheTail(t *testing.T) {
+	tb := &tailBuffer{limit: 16}
+	for i := 0; i < 1000; i++ {
+		if n, err := tb.Write([]byte("debug line\n")); err != nil || n != 11 {
+			t.Fatalf("Write = %d, %v", n, err)
+		}
+	}
+	if _, err := tb.Write([]byte("0123456789abcdefTAIL")); err != nil {
+		t.Fatal(err)
+	}
+	if got := tb.String(); got != "456789abcdefTAIL" {
+		t.Fatalf("tail = %q", got)
+	}
+	if _, err := tb.Write([]byte("xy")); err != nil {
+		t.Fatal(err)
+	}
+	if got := tb.String(); got != "6789abcdefTAILxy" {
+		t.Fatalf("tail = %q", got)
+	}
+	if cap(tb.buf) > 2*tb.limit {
+		t.Fatalf("capacity = %d, limit = %d", cap(tb.buf), tb.limit)
+	}
+}
+
+func TestTailBufferClassifiesExitAfterLongDebugOutput(t *testing.T) {
+	tb := &tailBuffer{limit: stderrTailLimit}
+	line := []byte(strings.Repeat("d", 1023) + "\n")
+	for written := 0; written < 4*stderrTailLimit; written += len(line) {
+		if _, err := tb.Write(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tb.Write([]byte("tlshd: Kernel handshake service is not available\n")); err != nil {
+		t.Fatal(err)
+	}
+	if len(tb.String()) != stderrTailLimit {
+		t.Fatalf("kept %d bytes, limit %d", len(tb.String()), stderrTailLimit)
+	}
+	if got := childExitReason(tb.String()); got != "kernel-handshake-unsupported" {
+		t.Fatalf("state = %q", got)
+	}
+}
+
 func TestWaitForLockRetriesUntilReleased(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tlshd.lock")
 	holder, err := waitForLock(context.Background(), path, time.Millisecond)
@@ -215,12 +258,18 @@ type testSnapshot struct {
 
 func newTestSnapshot(t *testing.T, bundle string, identity bool) testSnapshot {
 	t.Helper()
+	return newTestSnapshotWithDebug(t, bundle, identity, "")
+}
+
+func newTestSnapshotWithDebug(t *testing.T, bundle string, identity bool, debug string) testSnapshot {
+	t.Helper()
 	config := "[authenticate.client]\nx509.truststore=ca-bundle.pem\n"
 	files := map[string][]byte{"ca-bundle.pem": []byte(bundle)}
 	if identity {
 		config += "x509.certificate=client.crt\nx509.private_key=client.key\n"
 		files["client.crt"], files["client.key"] = []byte("crt"), []byte("key")
 	}
+	config += debug
 	files["tlshd.conf"] = []byte(config)
 	m := manifest{Version: 1, Files: map[string]string{}}
 	names := make([]string, 0, len(files))
@@ -385,6 +434,35 @@ func TestApplyServesNewSnapshotsWithoutRestartingTlshd(t *testing.T) {
 	}
 	if !eventually(t, 2*time.Second, func() bool { return strings.Join(eventsOf(t, events), " ") == "start hup" }) {
 		t.Fatalf("events = %v, want one start and one reload", eventsOf(t, events))
+	}
+}
+
+// TestApplyReloadsTlshdWhenTheDebugSectionToggles covers a module logLevel change: only the [debug]
+// section of tlshd.conf moves, and tlshd rereads it on SIGHUP, so it must be reloaded in place both ways.
+func TestApplyReloadsTlshdWhenTheDebugSectionToggles(t *testing.T) {
+	r, events := newTestRunner(t)
+	quiet := newTestSnapshot(t, "ca-a", true)
+	project(t, r.dir, quiet.files)
+	r.apply(quiet.secret)
+	first := r.child()
+	if first == nil || !eventually(t, 2*time.Second, func() bool { return len(eventsOf(t, events)) == 1 }) {
+		t.Fatalf("tlshd did not start: events = %v", eventsOf(t, events))
+	}
+	for i, s := range []testSnapshot{
+		newTestSnapshotWithDebug(t, "ca-a", true, "\n[debug]\nloglevel=1\ntls=0\n"),
+		quiet,
+	} {
+		project(t, r.dir, s.files)
+		if r.apply(s.secret) {
+			t.Fatalf("step %d: waiting after the snapshot was projected", i)
+		}
+		if ready, state, checksum, cmd := r.snapshot(); !ready || state != stateActive || checksum != s.checksum || cmd != first {
+			t.Fatalf("step %d: ready = %v, state = %s, checksum = %s, restarted = %v", i, ready, state, checksum, cmd != first)
+		}
+		want := "start" + strings.Repeat(" hup", i+1)
+		if !eventually(t, 2*time.Second, func() bool { return strings.Join(eventsOf(t, events), " ") == want }) {
+			t.Fatalf("step %d: events = %v, want %q", i, eventsOf(t, events), want)
+		}
 	}
 }
 
