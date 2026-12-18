@@ -1,0 +1,26 @@
+{{- if include "storage-foundation.storage_status_enabled" . }}
+{{- if .Values.global.enabledModules | has "admission-policy-engine" }}
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: SecurityPolicyException
+metadata:
+  name: storage-status-controller
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "storage-status-controller")) | nindent 2 }}
+spec:
+  volumes:
+    types:
+      allowedValues:
+        - hostPath
+      metadata:
+        description: |
+          Allow hostPath volumes for the controller Pod, for the machine ID of the node only.
+    hostPath:
+      allowedValues:
+        - path: /etc/machine-id
+          readOnly: true
+          metadata:
+            description: |
+              The machine ID of the node, which the configuration loader the controller shares with the agent reads at startup.
+{{- end }}
+{{- end }}

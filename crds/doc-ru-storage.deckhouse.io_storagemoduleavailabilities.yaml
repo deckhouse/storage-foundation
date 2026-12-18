@@ -1,0 +1,59 @@
+spec:
+  versions:
+    - name: v1alpha1
+      schema:
+        openAPIV3Schema:
+          description: |
+            Доступность собственных компонентов модуля хранилища (контроллеров, узловых плагинов).
+          properties:
+            apiVersion:
+              description: |
+                APIVersion определяет версию схемы представления данного объекта.
+                Серверы должны преобразовывать распознанные версии схем к последнему внутреннему формату и могут отклонять нераспознанные значения.
+                Подробнее [в документации](https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources).
+            kind:
+              description: |
+                Строковое значение, определяющее, какой REST-ресурс представляет данный объект.
+                Серверы могут определить его по URL, на который клиент отправляет запрос.
+                Это значение нельзя изменить.
+                Используется формат CamelCase.
+                Подробнее [в документации](https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds).
+            spec:
+              properties:
+                moduleName:
+                  description: |
+                    Имя модуля Deckhouse, например csi-ceph.
+            status:
+              properties:
+                conditions:
+                  items:
+                    description: |
+                      Условие содержит подробности одного аспекта текущего состояния этого ресурса API.
+                    properties:
+                      lastTransitionTime:
+                        description: |
+                          `lastTransitionTime` — время последнего перехода условия из одного статуса в другой.
+                          Это должно быть время изменения нижележащего условия. Если оно неизвестно, допустимо использовать время изменения поля API.
+                      message:
+                        description: |
+                          `message` — понятное человеку сообщение с подробностями о переходе.
+                          Может быть пустой строкой.
+                      observedGeneration:
+                        description: |
+                          `observedGeneration` — значение `.metadata.generation`, на основе которого было установлено условие.
+                          Например, если `.metadata.generation` сейчас равно 12, а `.status.conditions[x].observedGeneration` — 9, условие устарело относительно текущего состояния экземпляра.
+                      reason:
+                        description: |
+                          `reason` содержит программный идентификатор причины последнего перехода условия.
+                          Производители конкретных типов условий могут определять ожидаемые значения этого поля и их смысл, а также то, считаются ли эти значения гарантированной частью API.
+                          Значение должно быть строкой в формате CamelCase.
+                          Поле не может быть пустым.
+                      status:
+                        description: |
+                          Статус условия: одно из значений `True`, `False`, `Unknown`.
+                      type:
+                        description: |
+                          Тип условия в формате CamelCase или foo.example.com/CamelCase.
+                lastProbeTime:
+                  description: |
+                    Время последней попытки проверки, вне зависимости от результата.

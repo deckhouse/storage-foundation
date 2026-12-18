@@ -116,3 +116,17 @@
   license: LGPL-2.0-only
   id: multipath-tools
   version: 0.14.5
+
+- name: smartmontools
+  link: https://github.com/smartmontools/smartmontools
+  description: Disk SMART monitoring tools. Only smartctl is built from source as a static binary into the storage-status-agent image (images/storage-status-agent).
+  license: GPL-2.0-or-later
+  id: smartmontools
+  version: RELEASE_7_5
+
+- name: drbd-utils
+  link: https://github.com/LINBIT/drbd-utils
+  description: DRBD userspace utilities. Only drbdsetup is built from the Deckhouse fork as a static binary into the storage-status-agent image (images/storage-status-agent); the version matches sds-replicated-volume.
+  license: GPL-2.0-or-later
+  id: drbd-utils
+  version: 9.32.0-flant.1

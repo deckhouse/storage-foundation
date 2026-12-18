@@ -1,0 +1,282 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  labels:
+    backup.deckhouse.io/cluster-config: "true"
+    heritage: deckhouse
+    module: storage-foundation
+  name: diskavailabilities.storage.deckhouse.io
+spec:
+  group: storage.deckhouse.io
+  names:
+    kind: DiskAvailability
+    listKind: DiskAvailabilityList
+    plural: diskavailabilities
+    shortNames:
+    - dka
+    singular: diskavailability
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.nodeName
+      name: Node
+      type: string
+    - jsonPath: .spec.blockDeviceName
+      name: BlockDevice
+      type: string
+    - jsonPath: .status.devicePath
+      name: Path
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="DiskSMARTHealthy")].status
+      name: Healthy
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="NVMeMediaHealthy")].status
+      name: MediaHealthy
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Availability of SMART health for one physical disk (BlockDevice) on one
+          node. Like a VG, a physical disk is about a node's hardware, not a
+          volume, so it doesn't fit VolumeAttachmentAvailability's shape either --
+          one DiskAvailability per sds-node-configurator BlockDevice, named
+          identically to it. Only the agent on the disk's own node can actually run
+          smartctl against it, so unlike VolumeGroupAvailability this condition is
+          written by the agent, not the controller: the controller only creates and
+          deletes the object as BlockDevice comes and goes.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              blockDeviceName:
+                description: |-
+                  The name of the sds-node-configurator BlockDevice this resource
+                  tracks. BlockDevice is already keyed uniquely per physical disk and
+                  cluster-scoped, so this resource is named identically to it and
+                  reuses that name directly rather than re-deriving one of its own.
+                maxLength: 253
+                minLength: 1
+                type: string
+              nodeName:
+                description: |-
+                  The name of the node the disk belongs to. Denormalized from the
+                  referenced BlockDevice's own status so the agent can filter its watch
+                  to its own node without an extra read.
+                maxLength: 253
+                minLength: 1
+                type: string
+            required:
+            - blockDeviceName
+            - nodeName
+            type: object
+            x-kubernetes-validations:
+            - message: spec is immutable
+              rule: self == oldSelf
+          status:
+            properties:
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              devicePath:
+                description: |-
+                  The kernel device path (e.g. /dev/nvme1n1) smartctl was last run
+                  against, denormalized from the referenced BlockDevice's own status.
+                  spec.blockDeviceName alone identifies the disk, but only as an
+                  opaque sds-node-configurator-generated name -- this is what makes
+                  the object useful to read without a second lookup. Status, not spec,
+                  because a disk's device path can change across reboots even though
+                  it's still the same physical disk.
+                type: string
+              lastProbeTime:
+                description: |-
+                  LastProbeTime is when the controller last attempted a probe for this
+                  resource, regardless of the outcome. Unlike a Condition's
+                  LastTransitionTime (which only moves when the status/reason/message
+                  actually changes, so it freezes while a probe keeps succeeding
+                  repeatedly), this is updated on every attempt -- it's what lets a
+                  consumer tell "probing stopped happening a while ago" apart from
+                  "probing keeps succeeding".
+                format: date-time
+                type: string
+              nvme:
+                description: |-
+                  The disk's NVMe SMART/Health Information Log Page, present only for a
+                  disk smartctl could read this log page from (never populated for a
+                  SATA/SAS disk, which doesn't have one). nil, not a zero-value struct,
+                  when not applicable -- an NVMe disk really can report every field as
+                  zero (a fresh drive: 0% used, 0 media errors), which must stay
+                  distinguishable from "this data was never collected".
+                properties:
+                  availableSparePercent:
+                    description: Spare capacity remaining, as a percentage.
+                    format: int32
+                    type: integer
+                  availableSpareThresholdPercent:
+                    description: |-
+                      The vendor's own threshold for the spare capacity, as a percentage;
+                      availableSparePercent dropping below it is what sets bit 0 of
+                      criticalWarning. The two fields are why that bit is set, not an
+                      independent signal.
+                    format: int32
+                    type: integer
+                  criticalWarning:
+                    description: |-
+                      Bitmask of the log page's own critical-warning conditions (spare
+                      below threshold, temperature out of range, reliability degraded,
+                      media in read-only mode, volatile memory backup failed). Any nonzero
+                      value already surfaces as DiskSMARTHealthyCondition going
+                      False/Failure (smartctl derives smart_status.passed from exactly this
+                      bitmask for an NVMe drive) -- kept here only for a reader who wants
+                      the raw bits smartctl already condensed into that single boolean.
+
+                      int32, not the log page's native uint8: Kubernetes API types use
+                      signed integers throughout (structured-merge-diff, which the API
+                      server's Server-Side Apply relies on, has no unsigned-integer
+                      support at all -- it panics on one via reflection), so every field
+                      below follows the same convention despite the source data being
+                      unsigned and comfortably within int32's range.
+                    format: int32
+                    type: integer
+                  dataUnitsRead:
+                    description: Data read, in units of 512 KiB (the NVMe specification's
+                      own unit).
+                    format: int64
+                    type: integer
+                  dataUnitsWritten:
+                    description: Data written, in units of 512 KiB (the NVMe specification's
+                      own unit).
+                    format: int64
+                    type: integer
+                  mediaErrors:
+                    description: Number of unrecovered data integrity errors.
+                    format: int64
+                    type: integer
+                  percentageUsed:
+                    description: |-
+                      PercentageUsed is a vendor-computed 0-255 estimate of the drive's
+                      rated write endurance consumed. The NVMe spec explicitly permits
+                      values >=100 to mean the rated endurance has been exceeded, capped at
+                      255 ("100%" or higher) for display -- this is the field
+                      NVMeMediaHealthyCondition is actually computed from.
+                    format: int32
+                    type: integer
+                  powerCycles:
+                    description: Total number of power cycles.
+                    format: int64
+                    type: integer
+                  powerOnHours:
+                    description: Total number of hours the drive has been powered
+                      on.
+                    format: int64
+                    type: integer
+                  temperatureCelsius:
+                    description: |-
+                      TemperatureCelsius is the composite (primary) temperature sensor
+                      reading. smartctl only includes this field at all when the drive
+                      reported a nonzero value.
+                    format: int32
+                    type: integer
+                  unsafeShutdowns:
+                    description: Number of shutdowns without a prior Shutdown Notification.
+                    format: int64
+                    type: integer
+                required:
+                - availableSparePercent
+                - availableSpareThresholdPercent
+                - criticalWarning
+                - dataUnitsRead
+                - dataUnitsWritten
+                - mediaErrors
+                - percentageUsed
+                - powerCycles
+                - powerOnHours
+                - unsafeShutdowns
+                type: object
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: 'condition type must be one of: DiskSMARTHealthy, NVMeMediaHealthy'
+          rule: '!has(self.status) || !has(self.status.conditions) || self.status.conditions.all(condition,
+            condition.type in [''DiskSMARTHealthy'', ''NVMeMediaHealthy''])'
+    served: true
+    storage: true
+    subresources:
+      status: {}

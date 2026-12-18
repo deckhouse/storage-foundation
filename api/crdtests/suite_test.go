@@ -15,8 +15,8 @@ limitations under the License.
 */
 
 // Package crdtests checks what kube-apiserver admits and rejects once the
-// CRDs in crds/ and crds/internal are installed. It is a module of its own so
-// that envtest, the controller-runtime client and sds-common-lib stay out of
+// CRDs in crds/ and crds/internal are installed. It is a module
+// of its own so that envtest, the controller-runtime client and sds-common-lib stay out of
 // the requirements of the api module, which other modules import.
 package crdtests
 

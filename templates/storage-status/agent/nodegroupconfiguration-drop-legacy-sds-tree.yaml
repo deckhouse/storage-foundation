@@ -1,0 +1,59 @@
+{{- if include "storage-foundation.storage_status_enabled" . }}
+apiVersion: deckhouse.io/v1alpha1
+kind: NodeGroupConfiguration
+metadata:
+  name: storage-foundation-drop-legacy-sds-tree.sh
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  weight: 100
+  nodeGroups: ["*"]
+  bundles: ["*"]
+  content: |
+    # Copyright 2026 Flant JSC
+    #
+    # Licensed under the Apache License, Version 2.0 (the "License");
+    # you may not use this file except in compliance with the License.
+    # You may obtain a copy of the License at
+    #
+    #     http://www.apache.org/licenses/LICENSE-2.0
+    #
+    # Unless required by applicable law or agreed to in writing, software
+    # distributed under the License is distributed on an "AS IS" BASIS,
+    # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    # See the License for the specific language governing permissions and
+    # limitations under the License.
+
+    # The storage-status module planted nsenter.static and mount.static on the
+    # node, first under /opt/deckhouse/sds/bin and later under
+    # /var/lib/deckhouse/sds/bin, and never deleted them. The agent shipped with
+    # storage-foundation reads the mount table from /proc and uses neither copy,
+    # so both go once the agent is part of storage-foundation.
+    #
+    # Only these two files are removed: both bin directories are shared with
+    # sds-node-configurator, which keeps lvm, dmsetup and the thin tools there,
+    # and sds-elastic keeps its Rook dataDirHostPath under /opt/deckhouse/sds.
+    # The directories go with a plain rmdir, so they go only when nothing of
+    # anyone else's is left in them.
+
+    drop_storage_status_binaries() {
+      local dir=$1
+      test -d "${dir}" || return 0
+      for binary in nsenter.static mount.static; do
+        if test -e "${dir}/${binary}"; then
+          rm -f "${dir}/${binary}" &&
+            echo "removed the unused ${dir}/${binary}"
+        fi
+      done
+    }
+
+    drop_legacy_sds_tree() {
+      drop_storage_status_binaries /var/lib/deckhouse/sds/bin
+      drop_storage_status_binaries /opt/deckhouse/sds/bin
+
+      rmdir /var/lib/deckhouse/sds/bin 2>/dev/null || true
+      rmdir /opt/deckhouse/sds/bin 2>/dev/null || return 0
+      rmdir /opt/deckhouse/sds 2>/dev/null || true
+    }
+
+    drop_legacy_sds_tree
+{{- end }}

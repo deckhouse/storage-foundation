@@ -1,0 +1,225 @@
+{{- if include "storage-foundation.storage_status_enabled" . }}
+{{- if (include "helm_lib_api_version_exists" (list . "autoscaling.k8s.io/v1/VerticalPodAutoscaler")) }}
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: storage-status-agent
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "storage-status-agent")) | nindent 2 }}
+spec:
+  targetRef:
+    apiVersion: "apps/v1"
+    kind: DaemonSet
+    name: storage-status-agent
+  updatePolicy:
+    updateMode: "InPlaceOrRecreate"
+  resourcePolicy:
+    containerPolicies:
+    - containerName: "agent"
+      minAllowed:
+        {{- include "storage_status_agent_resources" . | nindent 8 }}
+      maxAllowed:
+        cpu: 500m
+        memory: 384Mi
+    {{- include "helm_lib_vpa_kube_rbac_proxy_resources" . | nindent 4 }}
+{{- end }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: storage-status-agent
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "storage-status-agent")) | nindent 2 }}
+spec:
+  minAvailable: {{ include "helm_lib_is_ha_to_value" (list . 1 0) }}
+  selector:
+    matchLabels:
+      app: storage-status-agent
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: storage-status-agent
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "storage-status-agent")) | nindent 2 }}
+spec:
+  selector:
+    matchLabels:
+      app: storage-status-agent
+  template:
+    metadata:
+      name: storage-status-agent
+      namespace: d8-{{ .Chart.Name }}
+      {{- include "helm_lib_module_labels" (list . (dict "app" "storage-status-agent")) | nindent 6 }}
+      {{- if .Values.global.enabledModules | has "admission-policy-engine" }}
+        security.deckhouse.io/security-policy-exception: storage-status-agent
+      {{- end }}
+    spec:
+      {{- include "helm_lib_priority_class" (tuple . "cluster-medium") | nindent 6 }}
+      {{- include "helm_lib_tolerations" (tuple . "any-node" "storage-problems") | nindent 6 }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      securityContext:
+        runAsUser: 0
+        runAsNonRoot: false
+        runAsGroup: 0
+        seLinuxOptions:
+          level: s0
+          type: spc_t
+      {{- include "helm_lib_node_selector" (tuple . "system") | nindent 6 }}
+      {{- include "helm_lib_pod_anti_affinity_for_ha" (list . (dict "app" "storage-status-agent")) | nindent 6 }}
+      imagePullSecrets:
+        - name: {{ .Chart.Name }}-module-registry
+      serviceAccountName: storage-status-agent
+      containers:
+        - name: agent
+          image: {{ include "helm_lib_module_image" (list . "storageStatusAgent") }}
+          imagePullPolicy: IfNotPresent
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              host: 127.0.0.1
+              port: 4239
+              scheme: HTTP
+            initialDelaySeconds: 5
+            failureThreshold: 2
+            periodSeconds: 1
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              host: 127.0.0.1
+              port: 4239
+              scheme: HTTP
+            periodSeconds: 1
+            failureThreshold: 3
+          ports:
+            - containerPort: 4217
+              hostPort: 4217
+              name: prometheus
+              protocol: TCP
+          resources:
+            requests:
+              {{- include "helm_lib_module_ephemeral_storage_only_logs" . | nindent 14 }}
+{{- if not (include "helm_lib_api_version_exists" (list . "autoscaling.k8s.io/v1/VerticalPodAutoscaler")) }}
+              {{- include "storage_status_agent_resources" . | nindent 14 }}
+{{- end }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            privileged: true
+            allowPrivilegeEscalation: true
+            capabilities:
+              drop:
+              - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - mountPath: /dev/
+              name: host-device-dir
+            - mountPath: /sys/
+              name: host-sys-dir
+            - mountPath: /sys/fs/cgroup
+              name: host-sys-fs-cgroup-dir
+              readOnly: true
+            - mountPath: /run/udev/
+              name: host-run-udev-dir
+            - mountPath: /var/lib/kubelet
+              name: host-var-lib-kubelet-dir
+              mountPropagation: HostToContainer
+            - mountPath: /etc/machine-id
+              name: host-machine-id
+              readOnly: true
+          env:
+            - name: HEALTH_PROBE_BIND_ADDRESS
+              value: 127.0.0.1:4239
+            - name: METRICS_PORT
+              value: 127.0.0.1:4216
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: LOG_LEVEL
+              value: {{ include "storage-foundation.storage_status_log_level" . | quote }}
+            - name: AGENT_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: ingressClassName
+              value: {{ include "helm_lib_module_ingress_class" . | quote }}
+            - name: ingressPublicDomain
+              value: {{ include "helm_lib_module_public_domain" (list . "%s") | quote }}
+        - name: kube-rbac-proxy
+          image: {{ include "helm_lib_module_common_image" (list . "kubeRbacProxy") }}
+          imagePullPolicy: IfNotPresent
+          terminationMessagePath: /dev/termination-log
+          terminationMessagePolicy: File
+          args:
+            - --secure-listen-address=$(KUBE_RBAC_PROXY_LISTEN_ADDRESS):4217
+            - --v=2
+            - --logtostderr=true
+            - --stale-cache-interval=1h30m
+            - "--livez-path=/livez"
+          env:
+            - name: KUBE_RBAC_PROXY_LISTEN_ADDRESS
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: status.podIP
+            - name: KUBE_RBAC_PROXY_CONFIG
+              value: |
+                upstreams:
+                - upstream: http://127.0.0.1:4216
+                  path: /
+                  authorization:
+                    resourceAttributes:
+                      namespace: d8-{{ .Chart.Name }}
+                      apiGroup: apps
+                      apiVersion: v1
+                      resource: daemonsets
+                      subresource: prometheus-metrics
+                      name: storage-status-agent
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: 4217
+              scheme: HTTPS
+          readinessProbe:
+            httpGet:
+              path: /livez
+              port: 4217
+              scheme: HTTPS
+          resources:
+            requests:
+              {{- include "helm_lib_module_ephemeral_storage_only_logs" . | nindent 14 }}
+{{- if not (include "helm_lib_api_version_exists" (list . "autoscaling.k8s.io/v1/VerticalPodAutoscaler")) }}
+              {{- include "helm_lib_container_kube_rbac_proxy_resources" . | nindent 14 }}
+{{- end }}
+          {{- include "helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all" . | nindent 10 }}
+            seccompProfile:
+              type: RuntimeDefault
+      volumes:
+      - hostPath:
+          path: /dev/
+          type: ""
+        name: host-device-dir
+      - hostPath:
+          path: /sys/
+          type: Directory
+        name: host-sys-dir
+      - hostPath:
+          path: /sys/fs/cgroup
+          type: Directory
+        name: host-sys-fs-cgroup-dir
+      - hostPath:
+          path: /run/udev/
+          type: Directory
+        name: host-run-udev-dir
+      - hostPath:
+          path: /var/lib/kubelet
+          type: Directory
+        name: host-var-lib-kubelet-dir
+      - hostPath:
+          path: /etc/machine-id
+          type: File
+        name: host-machine-id
+{{- end }}

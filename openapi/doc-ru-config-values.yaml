@@ -13,3 +13,14 @@ properties:
       Ручное управление режимом отказоустойчивости.
 
       По умолчанию режим отказоустойчивости определяется автоматически. Подробнее о [режиме отказоустойчивости модулей](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-highavailability).
+  activeProbesEnabled:
+    description: |
+      Включить активные проверки StorageClass компонента статуса хранилищ.
+
+      Если параметр включён, модуль держит в пространстве имён `d8-storage-foundation` пробный PersistentVolumeClaim (по умолчанию 1Gi) для каждой пары StorageClass и узла и периодически запускает на узле probe-под, который пишет и читает данные на этом томе. Кроме того, модуль периодически создаёт и удаляет пробный том для каждого StorageClass. Результаты отражаются в ресурсах StorageClassNodeAvailability и StorageClassAvailability, которые существуют, только пока параметр включён.
+
+      Проверки занимают место на каждом хранилище и создают на него нагрузку, поэтому включайте их, только если хранилища это выдерживают. Чтобы исключить StorageClass из проверок, добавьте ему аннотацию `storage-status.storage.deckhouse.io/skipProbe: "true"`. Аннотация работает для любого StorageClass, в том числе для управляемых модулями `sds-local-volume` и `sds-replicated-volume`, у которых можно менять только аннотации. Тот же ключ принимается и как метка; если заданы оба, приоритет у аннотации.
+
+      После выключения параметра модуль удаляет созданные им probe-поды и PersistentVolumeClaim, а также все ресурсы StorageClassNodeAvailability и StorageClassAvailability. Пробные тома затем освобождаются по `reclaimPolicy` их StorageClass: при `Retain` освобождённые PersistentVolume остаются, их нужно удалить вручную.
+
+      Проверки томов, дисков и storage-модулей и метрики работают независимо от этого параметра.

@@ -1,0 +1,5 @@
+dirs:
+  - /run/udev
+  - /var/lib/kubelet
+files:
+  - /etc/machine-id

@@ -1,0 +1,173 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  labels:
+    backup.deckhouse.io/cluster-config: "true"
+    heritage: deckhouse
+    module: storage-foundation
+  name: storageclassavailabilities.storage.deckhouse.io
+spec:
+  group: storage.deckhouse.io
+  names:
+    kind: StorageClassAvailability
+    listKind: StorageClassAvailabilityList
+    plural: storageclassavailabilities
+    shortNames:
+    - sca
+    singular: storageclassavailability
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="StorageClassAvailableOnSomeNodes")].status
+      name: AvailableOnNodes
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="CreateVolumeAvailable")].status
+      name: CreateVolume
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="DeleteVolumeAvailable")].status
+      name: DeleteVolume
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Aggregation of availability of StorageClass by nodes, plus the ADR's
+          "Type 1" create/delete volume-lifecycle check for the StorageClass as a
+          whole (see CreateVolumeAvailableCondition/DeleteVolumeAvailableCondition).
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              storageClassName:
+                description: The name of storage class
+                maxLength: 253
+                minLength: 1
+                type: string
+            required:
+            - storageClassName
+            type: object
+            x-kubernetes-validations:
+            - message: spec is immutable
+              rule: self == oldSelf
+          status:
+            properties:
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              lastProbeTime:
+                description: |-
+                  LastProbeTime is when the controller last attempted a probe for this
+                  resource, regardless of the outcome. Unlike a Condition's
+                  LastTransitionTime (which only moves when the status/reason/message
+                  actually changes, so it freezes while a probe keeps succeeding
+                  repeatedly), this is updated on every attempt -- it's what lets a
+                  consumer tell "probing stopped happening a while ago" apart from
+                  "probing keeps succeeding".
+                format: date-time
+                type: string
+              lastProvisionedVolumeName:
+                description: |-
+                  LastProvisionedVolumeName is the PersistentVolume the most recent
+                  volume-lifecycle cycle bound and then released by deleting its claim,
+                  kept until that PersistentVolume is confirmed gone. Unlike upmeter's
+                  equivalent in-memory bookkeeping, this is persisted on the object so
+                  a controller restart doesn't lose track of a volume that might not
+                  have been reclaimed -- an empty value means there is nothing
+                  outstanding to verify.
+                type: string
+              lastRecordedProbePodUID:
+                description: |-
+                  LastRecordedProbePodUID is the UID of the volume-lifecycle probe pod
+                  whose outcome CreateVolumeAvailable already reports. It is written in
+                  the same status update as that outcome, before the probe's claim and pod
+                  are deleted, so a pod that is still being deleted afterwards is known to
+                  be already accounted for and is not judged a second time. A probe pod
+                  with any other UID that disappears before it finishes was interrupted
+                  from outside. Empty when no outcome has been recorded this way yet.
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

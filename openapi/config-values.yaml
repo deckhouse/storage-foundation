@@ -23,3 +23,17 @@ properties:
       Manually enable the high availability mode.
 
       By default, Deckhouse automatically decides whether to enable the HA mode. See [high availability mode for modules](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-highavailability) for details.
+  activeProbesEnabled:
+    type: boolean
+    default: false
+    x-examples: [true, false]
+    description: |
+      Enable the active StorageClass checks of the storage status component.
+
+      When enabled, the module keeps a probe PersistentVolumeClaim (1Gi by default) for every StorageClass and node pair in the `d8-storage-foundation` namespace and periodically starts a probe Pod on the node that writes to and reads from it. It also periodically creates and deletes a probe volume for every StorageClass. The results are reported in the StorageClassNodeAvailability and StorageClassAvailability resources, which exist only while this setting is enabled.
+
+      The checks consume space on every storage and put load on it, so enable them only if the storage backends can bear it. To exclude a StorageClass from the checks, add the annotation `storage-status.storage.deckhouse.io/skipProbe: "true"` to it. The annotation works for every StorageClass, including those managed by `sds-local-volume` and `sds-replicated-volume`, which allow only annotations to be changed. The same key is also accepted as a label; if both are set, the annotation takes precedence.
+
+      When the setting is disabled, the module deletes the probe Pods and PersistentVolumeClaims it created and all StorageClassNodeAvailability and StorageClassAvailability resources. The probe volumes are then reclaimed according to the `reclaimPolicy` of their StorageClass: with `Retain`, the released PersistentVolumes stay and must be deleted manually.
+
+      Volume, disk and storage module checks and metrics work regardless of this setting.

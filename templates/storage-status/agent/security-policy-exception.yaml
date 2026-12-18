@@ -1,0 +1,98 @@
+{{- if include "storage-foundation.storage_status_enabled" . }}
+{{- if .Values.global.enabledModules | has "admission-policy-engine" }}
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: SecurityPolicyException
+metadata:
+  name: storage-status-agent
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "storage-status-agent")) | nindent 2 }}
+spec:
+  network:
+    hostNetwork:
+      allowedValue: true
+      metadata:
+        description: |
+          Allow host network access for the agent Pod.
+          The agent watches the block device events that udev broadcasts on a netlink uevent socket, and udev sends them only in the network namespace of the host.
+    hostPorts:
+      - port: 4217
+        protocol: TCP
+        metadata:
+          description: |
+            Port 4217 of kube-rbac-proxy, bound on the node because the Pod runs in the host network. It serves the agent metrics to Prometheus.
+  securityContext:
+    privileged:
+      allowedValue: true
+      metadata:
+        description: |
+          Allow privileged mode for the agent container.
+          The agent reads the SMART and NVMe health of the node disks with smartctl, which queries the raw block devices directly, and reads the kernel log from /proc/kmsg.
+    allowPrivilegeEscalation:
+      allowedValue: true
+      metadata:
+        description: |
+          Allow privilege escalation for the agent container.
+          It runs privileged, and a privileged container always runs with privilege escalation allowed.
+    runAsUser:
+      allowedValues:
+        - 0
+      metadata:
+        description: |
+          Allow running as root (UID 0) for the agent Pod.
+          The block devices, /proc/kmsg and the cgroup and kubelet directories of the node the agent reads are accessible to root only.
+    runAsNonRoot:
+      allowedValue: false
+      metadata:
+        description: |
+          Allow running as root for the agent Pod, for the same reason as runAsUser 0.
+    seLinuxOptions:
+      allowedValues:
+        - level: s0
+          type: spc_t
+      metadata:
+        description: |
+          Allow the spc_t SELinux type for the agent Pod.
+          On nodes with SELinux enforcing, the agent reads the block devices, the kernel log and the cgroups of the host, which the confined container types forbid.
+  volumes:
+    types:
+      allowedValues:
+        - hostPath
+      metadata:
+        description: |
+          Allow hostPath volumes for the agent Pod.
+          The agent inspects the block devices, the udev database, the cgroups and the kubelet volume directories of the node.
+    hostPath:
+      allowedValues:
+        - path: /dev/
+          readOnly: false
+          metadata:
+            description: |
+              The block device nodes of the node, which smartctl opens to read the disk health.
+        - path: /sys/
+          readOnly: false
+          metadata:
+            description: |
+              The sysfs of the node, where the agent reads the attributes and statistics of the block devices.
+        - path: /sys/fs/cgroup
+          readOnly: true
+          metadata:
+            description: |
+              The cgroup hierarchy of the node, where the agent reads io.stat of the Pods that use the volumes.
+        - path: /run/udev/
+          readOnly: false
+          metadata:
+            description: |
+              The udev database of the node, where the agent reads the properties of the block devices.
+        - path: /var/lib/kubelet
+          readOnly: false
+          metadata:
+            description: |
+              The kubelet directories of the node, mounted with HostToContainer propagation. The agent reads the CSI volume mounts and the published block volume devices from its own mount table, which follows them as the kubelet mounts and unmounts them, and maps them to their PersistentVolumes and Pods.
+        - path: /etc/machine-id
+          readOnly: true
+          metadata:
+            description: |
+              The machine ID of the node, which identifies the node in the agent configuration.
+{{- end }}
+{{- end }}

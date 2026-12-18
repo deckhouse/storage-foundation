@@ -1,0 +1,157 @@
+{{- $smartmontoolsVersion := include "get_oss_version_by_id" (list "smartmontools" $) }}
+{{- $drbdUtilsVersion := include "get_oss_version_by_id" (list "drbd-utils" $) }}
+---
+image: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
+from: {{ index $.Images "builder/src" }}
+final: false
+
+git:
+  - add: {{ .ModuleDir }}/api/status
+    to: /src/api/status
+    stageDependencies:
+      install:
+        - '**/*'
+    excludePaths:
+      - crds
+  - add: {{ .ModuleDir }}/images/storage-status-common
+    to: /src/images/storage-status-common
+    stageDependencies:
+      install:
+        - '**/*'
+  - add: {{ .ModuleDir }}/images/{{ $.ImageName }}
+    to: /src/images/{{ $.ImageName }}
+    stageDependencies:
+      install:
+        - '**/*'
+    excludePaths:
+      - werf.inc.yaml
+
+shell:
+  install:
+    - rm -rf /src/.git
+
+---
+image: {{ .ModuleNamePrefix }}{{ .ImageName }}-golang-artifact
+from: {{ index $.Images "builder/golang" }}
+final: false
+
+import:
+  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
+    add: /src
+    to: /src
+    before: setup
+
+mount:
+{{ include "mount points for golang builds" . }}
+
+secrets:
+- id: GOPROXY
+  value: {{ .GOPROXY }}
+{{ include "secret for private go modules" . }}
+
+shell:
+  setup:
+    {{- include "svace toolchain for golang builds" . | nindent 4 }}
+    {{- include "auth for private go modules" . | nindent 4 }}
+    - cd /src/images/{{ $.ImageName }}
+    - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
+    - export GOOS=linux GOARCH=amd64 CGO_ENABLED=0
+    - |
+      {{- include "image-build.build" (set $ "BuildCommand" (printf `go build -ldflags="-s -w" -o /%s ./cmd` $.ImageName)) | nindent 6 }}
+    - chmod 0755 /{{ $.ImageName }}
+
+---
+image: {{ .ModuleNamePrefix }}{{ .ImageName }}-smartmontools-src-artifact
+from: {{ index $.Images "builder/src" }}
+final: false
+
+secrets:
+- id: SOURCE_REPO
+  value: {{ .SOURCE_REPO }}
+
+shell:
+  install:
+    - git clone --depth 1 --branch {{ $smartmontoolsVersion }} $(cat /run/secrets/SOURCE_REPO)/smartmontools/smartmontools.git /src
+    - rm -rf /src/.git
+
+---
+image: {{ .ModuleNamePrefix }}{{ .ImageName }}-smartmontools-artifact
+from: {{ index $.Images "builder/c" }}
+final: false
+
+import:
+  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-smartmontools-src-artifact
+    add: /src
+    to: /src
+    before: install
+
+shell:
+  install:
+    - export AUTOMAKE=automake ACLOCAL=aclocal
+    - cd /src/smartmontools
+    - ./autogen.sh
+    - ./configure --prefix=/usr --sysconfdir=/etc --with-libcap-ng=no LDFLAGS="-static"
+    - make -j"$(nproc)" smartctl
+    - install -D -m 0755 smartctl /out/smartmontools/sbin/smartctl
+    {{- include "assert static binary" "/out/smartmontools/sbin/smartctl" | nindent 4 }}
+    - /out/smartmontools/sbin/smartctl --version
+
+---
+image: {{ .ModuleNamePrefix }}{{ .ImageName }}-drbd-utils-src-artifact
+from: {{ index $.Images "builder/src" }}
+final: false
+
+secrets:
+{{ include "secret for private go modules" . }}
+
+shell:
+  install:
+    {{- include "fox fork git config" . | nindent 4 }}
+    - git clone --depth 1 --branch v{{ $drbdUtilsVersion }} https://github.com/deckhouse/3p-drbd-utils.git /src
+    - cd /src
+    - git submodule update --init --recursive
+
+---
+image: {{ .ModuleNamePrefix }}{{ .ImageName }}-drbd-utils-artifact
+from: {{ index $.Images "builder/c" }}
+final: false
+
+import:
+  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-drbd-utils-src-artifact
+    add: /src
+    to: /src
+    before: install
+
+shell:
+  install:
+    - cd /src
+    - ./autogen.sh
+    - ./configure --prefix=/ --sysconfdir=/etc --localstatedir=/var --without-manual --without-drbdmon --without-84support LDFLAGS="-static"
+    - make -j"$(nproc)" -C user/v9 drbdsetup
+    - install -D -m 0755 user/v9/drbdsetup /out/drbd-utils/sbin/drbdsetup
+    {{- include "assert static binary" "/out/drbd-utils/sbin/drbdsetup" | nindent 4 }}
+
+---
+image: {{ .ModuleNamePrefix }}{{ .ImageName }}
+from: {{ index $.Images "base/distroless" }}
+
+import:
+  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-golang-artifact
+    add: /{{ $.ImageName }}
+    to: /{{ $.ImageName }}
+    before: setup
+  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-smartmontools-artifact
+    add: /out/smartmontools/sbin/smartctl
+    to: /smartmontools/sbin/smartctl
+    before: setup
+  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-drbd-utils-artifact
+    add: /out/drbd-utils/sbin/drbdsetup
+    to: /drbd-utils/sbin/drbdsetup
+    before: setup
+
+git:
+{{- include "image mount points" . }}
+
+imageSpec:
+  config:
+    entrypoint: ["/{{ $.ImageName }}"]

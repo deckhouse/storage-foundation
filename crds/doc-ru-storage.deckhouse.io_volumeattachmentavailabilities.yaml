@@ -1,0 +1,161 @@
+spec:
+  versions:
+    - name: v1alpha1
+      schema:
+        openAPIV3Schema:
+          description: |
+            Доступность PersistentVolumeClaim с узла.
+          properties:
+            apiVersion:
+              description: |
+                APIVersion определяет версию схемы представления данного объекта.
+                Серверы должны преобразовывать распознанные версии схем к последнему внутреннему формату и могут отклонять нераспознанные значения.
+                Подробнее [в документации](https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources).
+            kind:
+              description: |
+                Строковое значение, определяющее, какой REST-ресурс представляет данный объект.
+                Серверы могут определить его по URL, на который клиент отправляет запрос.
+                Это значение нельзя изменить.
+                Используется формат CamelCase.
+                Подробнее [в документации](https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds).
+            spec:
+              properties:
+                nodeName:
+                  description: |
+                    Имя узла, на котором примонтирован том.
+                persistentVolumeName:
+                  description: |
+                    Имя PersistentVolume.
+            status:
+              properties:
+                attachmentRefs:
+                  description: |
+                    Список ссылок на ресурсы, которые в данный момент подключены (например, VolumeAttachment, VirtualDisk).
+                  items:
+                    description: |
+                      ObjectReference содержит достаточно информации, чтобы просмотреть или изменить объект, на который указывает ссылка.
+                    properties:
+                      apiVersion:
+                        description: |
+                          Версия API референта.
+                      fieldPath:
+                        description: |
+                          Если ссылка указывает на часть объекта, а не на весь объект, эта строка должна содержать допустимое выражение доступа к полю JSON/Go, например `desiredState.manifest.containers[2]`.
+                          Например, если ссылка на объект указывает на контейнер в поде, значение может быть таким: `spec.containers{name}` (где `name` — имя контейнера, вызвавшего событие), а если имя контейнера не указано — `spec.containers[2]` (контейнер с индексом 2 в этом поде). Этот синтаксис выбран лишь для того, чтобы иметь чётко определённый способ ссылки на часть объекта.
+                      kind:
+                        description: |
+                          Тип (kind) референта.
+                          Подробнее [в документации](https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds).
+                      name:
+                        description: |
+                          Имя референта.
+                          Подробнее [в документации](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names).
+                      namespace:
+                        description: |
+                          Пространство имён объекта, на который указывает ссылка.
+                          Подробнее [в документации](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
+                      resourceVersion:
+                        description: |
+                          Конкретная версия ресурса (resourceVersion), на которую сделана эта ссылка, если она указана.
+                          Подробнее [в документации](https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency).
+                      uid:
+                        description: |
+                          UID референта.
+                          Подробнее [в документации](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids).
+                conditions:
+                  items:
+                    description: |
+                      Условие содержит подробности одного аспекта текущего состояния этого ресурса API.
+                    properties:
+                      lastTransitionTime:
+                        description: |
+                          `lastTransitionTime` — время последнего перехода условия из одного статуса в другой.
+                          Это должно быть время изменения нижележащего условия. Если оно неизвестно, допустимо использовать время изменения поля API.
+                      message:
+                        description: |
+                          `message` — понятное человеку сообщение с подробностями о переходе.
+                          Может быть пустой строкой.
+                      observedGeneration:
+                        description: |
+                          `observedGeneration` — значение `.metadata.generation`, на основе которого было установлено условие.
+                          Например, если `.metadata.generation` сейчас равно 12, а `.status.conditions[x].observedGeneration` — 9, условие устарело относительно текущего состояния экземпляра.
+                      reason:
+                        description: |
+                          `reason` содержит программный идентификатор причины последнего перехода условия.
+                          Производители конкретных типов условий могут определять ожидаемые значения этого поля и их смысл, а также то, считаются ли эти значения гарантированной частью API.
+                          Значение должно быть строкой в формате CamelCase.
+                          Поле не может быть пустым.
+                      status:
+                        description: |
+                          Статус условия: одно из значений `True`, `False`, `Unknown`.
+                      type:
+                        description: |
+                          Тип условия в формате CamelCase или foo.example.com/CamelCase.
+                lastProbeTime:
+                  description: |
+                    Время последней попытки проверки, вне зависимости от результата.
+                podRefs:
+                  description: |
+                    Список ссылок на поды, которые в данный момент используют этот том на этом узле.
+                  items:
+                    description: |
+                      ObjectReference содержит достаточно информации, чтобы просмотреть или изменить объект, на который указывает ссылка.
+                    properties:
+                      apiVersion:
+                        description: |
+                          Версия API референта.
+                      fieldPath:
+                        description: |
+                          Если ссылка указывает на часть объекта, а не на весь объект, эта строка должна содержать допустимое выражение доступа к полю JSON/Go, например `desiredState.manifest.containers[2]`.
+                          Например, если ссылка на объект указывает на контейнер в поде, значение может быть таким: `spec.containers{name}` (где `name` — имя контейнера, вызвавшего событие), а если имя контейнера не указано — `spec.containers[2]` (контейнер с индексом 2 в этом поде). Этот синтаксис выбран лишь для того, чтобы иметь чётко определённый способ ссылки на часть объекта.
+                      kind:
+                        description: |
+                          Тип (kind) референта.
+                          Подробнее [в документации](https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds).
+                      name:
+                        description: |
+                          Имя референта.
+                          Подробнее [в документации](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names).
+                      namespace:
+                        description: |
+                          Пространство имён объекта, на который указывает ссылка.
+                          Подробнее [в документации](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
+                      resourceVersion:
+                        description: |
+                          Конкретная версия ресурса (resourceVersion), на которую сделана эта ссылка, если она указана.
+                          Подробнее [в документации](https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency).
+                      uid:
+                        description: |
+                          UID референта.
+                          Подробнее [в документации](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids).
+                pvcRef:
+                  description: |
+                    Ссылка на PersistentVolumeClaim.
+                  properties:
+                    apiVersion:
+                      description: |
+                        Версия API референта.
+                    fieldPath:
+                      description: |
+                        Если ссылка указывает на часть объекта, а не на весь объект, эта строка должна содержать допустимое выражение доступа к полю JSON/Go, например `desiredState.manifest.containers[2]`.
+                        Например, если ссылка на объект указывает на контейнер в поде, значение может быть таким: `spec.containers{name}` (где `name` — имя контейнера, вызвавшего событие), а если имя контейнера не указано — `spec.containers[2]` (контейнер с индексом 2 в этом поде). Этот синтаксис выбран лишь для того, чтобы иметь чётко определённый способ ссылки на часть объекта.
+                    kind:
+                      description: |
+                        Тип (kind) референта.
+                        Подробнее [в документации](https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds).
+                    name:
+                      description: |
+                        Имя референта.
+                        Подробнее [в документации](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names).
+                    namespace:
+                      description: |
+                        Пространство имён объекта, на который указывает ссылка.
+                        Подробнее [в документации](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
+                    resourceVersion:
+                      description: |
+                        Конкретная версия ресурса (resourceVersion), на которую сделана эта ссылка, если она указана.
+                        Подробнее [в документации](https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency).
+                    uid:
+                      description: |
+                        UID референта.
+                        Подробнее [в документации](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids).

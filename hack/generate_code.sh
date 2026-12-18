@@ -36,10 +36,25 @@ echo "Generating deepcopy code for storage-foundation.deckhouse.io/v1alpha1 ..."
 
 "${TOOLS_DIR}/controller-gen" object:headerFile="${HEADER}" paths=./api/v1alpha1
 
+echo "Generating deepcopy code and clientset for storage.deckhouse.io/v1alpha1 ..."
+(
+    cd "${ROOT_DIR}/api/status"
+    module_path=$(go list -m)
+    go tool deepcopy-gen --output-file zz_generated.deepcopy.go \
+        --go-header-file "${ROOT_DIR}/hack/boilerplate.txt" ./v1alpha1
+    go tool client-gen \
+        --clientset-name versioned \
+        --input-base "${module_path}" \
+        --input v1alpha1 \
+        --output-pkg "${module_path}/client/generated" \
+        --output-dir client/generated \
+        --go-header-file "${ROOT_DIR}/hack/boilerplate.txt"
+)
+
 # The CRD manifests are rendered and then enriched; that pair lives in its own
 # script because the shared .crds_generated_check CI job runs it by name. It also
 # owns the DataExport/DataImport exception that used to be an `rm -f` here.
-echo "Generating CRDs for storage-foundation.deckhouse.io/v1alpha1 ..."
+echo "Generating CRDs for storage-foundation.deckhouse.io and storage.deckhouse.io ..."
 "${ROOT_DIR}/hack/generate_crds.sh"
 
 echo "Done."

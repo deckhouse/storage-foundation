@@ -104,6 +104,78 @@ resources:
         - get
         - list
         - watch
+  - group: storage.deckhouse.io
+    resource: volumeattachmentavailabilities
+    system:
+      viewer:
+        - get
+        - list
+        - watch
+    legacy:
+      User:
+        - get
+        - list
+        - watch
+  - group: storage.deckhouse.io
+    resource: storageclassnodeavailabilities
+    system:
+      viewer:
+        - get
+        - list
+        - watch
+    legacy:
+      User:
+        - get
+        - list
+        - watch
+  - group: storage.deckhouse.io
+    resource: storageclassavailabilities
+    system:
+      viewer:
+        - get
+        - list
+        - watch
+    legacy:
+      User:
+        - get
+        - list
+        - watch
+  - group: storage.deckhouse.io
+    resource: storagemoduleavailabilities
+    system:
+      viewer:
+        - get
+        - list
+        - watch
+    legacy:
+      User:
+        - get
+        - list
+        - watch
+  - group: storage.deckhouse.io
+    resource: volumegroupavailabilities
+    system:
+      viewer:
+        - get
+        - list
+        - watch
+    legacy:
+      User:
+        - get
+        - list
+        - watch
+  - group: storage.deckhouse.io
+    resource: diskavailabilities
+    system:
+      viewer:
+        - get
+        - list
+        - watch
+    legacy:
+      User:
+        - get
+        - list
+        - watch
   - group: storage-foundation.deckhouse.io
     resource: dataexports
     namespace:

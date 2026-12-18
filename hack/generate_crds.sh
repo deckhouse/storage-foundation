@@ -14,10 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Regenerates the CRDs in crds/ and crds/internal from the Go types in api/.
-#
-# DataExport and DataImport are the module's user-facing API and go into crds/;
-# the other kinds are internal and go into crds/internal.
+# Regenerates the CRDs in crds/ and crds/internal from api/ and api/status.
 #
 # controller-gen renders the OpenAPI schema from the kubebuilder markers;
 # crd-enricher then folds in what controller-gen cannot emit -- the x-doc-*
@@ -64,14 +61,15 @@ render_dir=$(mktemp -d)
 # honours the directive literally, so the check has to live here.
 # Read straight from the files rather than asking the go command: in a workspace
 # `go list -m` reports every main module, so it would answer with several lines.
-api_lang=$(awk '$1 == "go" { print $2; exit }' "${root_dir}/api/go.mod" |
-    cut -d. -f1,2)
+api_modules=("${root_dir}/api" "${root_dir}/api/status")
+api_lang=$(awk '$1 == "go" { print $2 }' "${api_modules[@]/%//go.mod}" |
+    cut -d. -f1,2 | sort -V | tail -n 1)
 tools_lang=$(awk '$1 == "go" { print $2; exit }' "${root_dir}/hack/tools/go.mod" |
     cut -d. -f1,2)
 oldest=$(printf '%s\n%s\n' "${api_lang}" "${tools_lang}" | sort -V | head -n 1)
 if [ "${oldest}" != "${api_lang}" ]; then
     echo "error: hack/tools/go.mod declares go ${tools_lang}, older than" \
-         "api/go.mod's go ${api_lang}; the generators would refuse to load" \
+         "the API modules' maximum go ${api_lang}; the generators would refuse to load" \
          "the API package" >&2
     exit 1
 fi
@@ -94,40 +92,37 @@ GOWORK=off go -C "${root_dir}/hack/tools" build -o "${tools_dir}" \
     sigs.k8s.io/controller-tools/cmd/controller-gen \
     github.com/deckhouse/deckhouse/pkg/crd-enricher/cmd/crd-enricher
 
-cd "${root_dir}/api"
-
-echo "Rendering the CRDs"
-"${tools_dir}/controller-gen" crd:crdVersions=v1 \
-    output:crd:dir="${render_dir}" \
-    paths="${api_paths}"
-
-echo "Enriching the CRDs"
 # strict turns every enricher warning into a failure. A warning means a marker
 # was not applied as written -- a mistyped key, an unset: whose target is gone,
 # a value that parsed as a map -- and without strict the manifest is written
 # anyway, so the drift gate would pass on a render that lost the marker.
-"${tools_dir}/crd-enricher" paths="${api_paths//;/,}" crds="${render_dir}" strict
+shopt -s nullglob
+manifests=()
+for module in "${api_modules[@]}"; do
+    cd "${module}"
+    output=$(mktemp -d "${render_dir}/crds.XXXXXXXX")
+    echo "Rendering and enriching CRDs from ${module}"
+    "${tools_dir}/controller-gen" crd:crdVersions=v1 \
+        output:crd:dir="${output}" paths="${api_paths}"
+    "${tools_dir}/crd-enricher" paths="${api_paths//;/,}" crds="${output}" strict
+    rendered_files=("${output}"/*.yaml)
+    if [ ${#rendered_files[@]} -eq 0 ]; then
+        echo "error: controller-gen rendered no CRDs; check the root-type markers in ${module}/" >&2
+        exit 1
+    fi
+    manifests+=("${rendered_files[@]}")
+done
 
 # A kind that disappears from the Go types leaves its manifest behind here; that
 # is deliberate, since crds/ is not ours alone to prune -- the vendored
 # manifests and the doc-ru-*.yaml overlays live there too. Removing a retired CRD
 # stays a manual, reviewed step.
 
-# Without nullglob an empty render puts the literal glob into the loop, and the
-# failure surfaces as cp(1) not finding "*.yaml" -- which says nothing about the
-# real cause, markers detached from their root type being the usual one.
-shopt -s nullglob
-rendered_files=("${render_dir}"/*.yaml)
-if [ ${#rendered_files[@]} -eq 0 ]; then
-    echo "error: controller-gen rendered no CRDs; check the root-type markers in api/" >&2
-    exit 1
-fi
-
-echo "Installing the CRDs into crds and crds/internal"
-for rendered in "${rendered_files[@]}"; do
+echo "Writing foundation CRDs to crds and crds/internal"
+for rendered in "${manifests[@]}"; do
     name=$(basename "${rendered}")
     case "${name}" in
-    storage-foundation.deckhouse.io_dataexports.yaml | storage-foundation.deckhouse.io_dataimports.yaml | storage-foundation.deckhouse.io_kerneltrustedcas.yaml)
+    storage-foundation.deckhouse.io_dataexports.yaml | storage-foundation.deckhouse.io_dataimports.yaml | storage-foundation.deckhouse.io_kerneltrustedcas.yaml | storage.deckhouse.io_*availabilities.yaml)
         dest="${root_dir}/crds" ;;
     *) dest="${root_dir}/crds/internal" ;;
     esac

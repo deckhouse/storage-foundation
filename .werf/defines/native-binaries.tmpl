@@ -1,0 +1,30 @@
+{{- define "fox fork git config" -}}
+- |
+  GO_PRIVATE_TOKEN="$(cat /run/secrets/GO_PRIVATE_TOKEN)"
+  if [ -z "${GO_PRIVATE_TOKEN}" ]; then
+    echo "GO_PRIVATE_TOKEN is empty: cannot clone the drbd forks from github.com"
+    exit 1
+  fi
+  export GO_PRIVATE_TOKEN
+  git config --global credential."https://github.com".helper '!f() { echo username=gitlab-ci-token; echo "password=${GO_PRIVATE_TOKEN}"; }; f'
+  git config --global url."https://github.com/deckhouse/fork/".insteadOf "https://github.com/deckhouse/3p-"
+{{- end -}}
+
+{{- define "assert static binary" -}}
+- |
+  if ! command -v readelf >/dev/null 2>&1; then
+    echo "readelf is not available: cannot verify static linking"
+    exit 1
+  fi
+  for binary in {{ . }}; do
+    if [ ! -x "${binary}" ]; then
+      echo "${binary} is missing or not executable"
+      exit 1
+    fi
+    if readelf -lW "${binary}" | grep -q INTERP || readelf -dW "${binary}" 2>/dev/null | grep -q NEEDED; then
+      echo "${binary} is not statically linked"
+      readelf -dW "${binary}" || true
+      exit 1
+    fi
+  done
+{{- end -}}

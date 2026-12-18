@@ -1,0 +1,5 @@
+{{- if include "storage-foundation.storage_status_enabled" . }}
+{{- if ( .Values.global.enabledModules | has "prometheus" ) }}
+{{- include "helm_lib_grafana_dashboard_definitions_recursion" (list . "monitoring/storage-status/grafana-dashboards") }}
+{{- end }}
+{{- end }}

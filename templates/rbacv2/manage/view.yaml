@@ -13,9 +13,9 @@ metadata:
     rbac.deckhouse.io/namespace: d8-storage-foundation
     rbac.deckhouse.io/scope: system
   annotations:
-    en.meta.deckhouse.io/description: "Read-only access to the storage-foundation module configuration and to the cluster-scoped VolumeSnapshotClass and VolumeSnapshotContent resources."
+    en.meta.deckhouse.io/description: "Read-only access to the storage-foundation module configuration and to the cluster-scoped VolumeSnapshotClass and VolumeSnapshotContent resources, and to the storage availability status resources."
     en.meta.deckhouse.io/title: "Module storage-foundation: view configuration and cluster resources"
-    ru.meta.deckhouse.io/description: "Доступ только на чтение к конфигурации модуля storage-foundation и к кластерным ресурсам VolumeSnapshotClass и VolumeSnapshotContent."
+    ru.meta.deckhouse.io/description: "Доступ только на чтение к конфигурации модуля storage-foundation и к кластерным ресурсам VolumeSnapshotClass и VolumeSnapshotContent, а также к ресурсам статуса доступности хранилищ."
     ru.meta.deckhouse.io/title: "Модуль storage-foundation: просмотр конфигурации и кластерных ресурсов"
 rules:
 - apiGroups:
@@ -48,6 +48,19 @@ rules:
   - snapshot.storage.k8s.io
   resources:
   - volumesnapshotcontents
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - storage.deckhouse.io
+  resources:
+  - volumeattachmentavailabilities
+  - storageclassnodeavailabilities
+  - storageclassavailabilities
+  - storagemoduleavailabilities
+  - volumegroupavailabilities
+  - diskavailabilities
   verbs:
   - get
   - list
@@ -90,6 +103,19 @@ rules:
   - storage-foundation.deckhouse.io
   resources:
   - kerneltrustedcas
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - storage.deckhouse.io
+  resources:
+  - volumeattachmentavailabilities
+  - storageclassnodeavailabilities
+  - storageclassavailabilities
+  - storagemoduleavailabilities
+  - volumegroupavailabilities
+  - diskavailabilities
   verbs:
   - get
   - list
