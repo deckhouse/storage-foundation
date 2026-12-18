@@ -1488,7 +1488,7 @@ func TestReconcileCreatePVCTargetPVCDeletedByUser(t *testing.T) {
 		assert.Empty(t, deployList.Items, "no importer Deployment must ever be created for this import")
 	})
 
-	t.Run("success: a PVC deleted after the import completed keeps our finalizer", func(t *testing.T) {
+	t.Run("success: a PVC deleted after the import completed is released", func(t *testing.T) {
 		t.Parallel()
 
 		di := createPVCImport("deleted-after-completed", "")
@@ -1524,12 +1524,12 @@ func TestReconcileCreatePVCTargetPVCDeletedByUser(t *testing.T) {
 		assert.True(t, fixedNow.Time.Equal(got.Status.CompletionTimestamp.Time), "completionTimestamp must be unchanged")
 
 		gotPVC := &corev1.PersistentVolumeClaim{}
-		require.NoError(t, c.Get(context.Background(), types.NamespacedName{Namespace: di.Namespace, Name: pvc.Name}, gotPVC))
-		assert.Contains(t, gotPVC.Finalizers, dev1alpha1.StorageManagerFinalizerName)
-		assert.Zero(t, pvcWrites, "a PVC deleted after Completed must not be touched -- the release step is scoped to Failed only")
+		getErr := c.Get(context.Background(), types.NamespacedName{Namespace: di.Namespace, Name: pvc.Name}, gotPVC)
+		assert.True(t, apierrors.IsNotFound(getErr), "a PVC deleted after Completed must be released and gone, got %v", getErr)
+		assert.Equal(t, 1, pvcWrites, "the release is the only write to the target PVC")
 	})
 
-	t.Run("success: a PVC deleted after the import expired keeps our finalizer", func(t *testing.T) {
+	t.Run("success: a PVC deleted after the import expired is released", func(t *testing.T) {
 		t.Parallel()
 
 		di := createPVCImport("deleted-after-expired", common.ServerStateIdleExpired)
@@ -1563,9 +1563,9 @@ func TestReconcileCreatePVCTargetPVCDeletedByUser(t *testing.T) {
 		assert.Equal(t, string(common.PhaseExpired), got.Status.Phase)
 
 		gotPVC := &corev1.PersistentVolumeClaim{}
-		require.NoError(t, c.Get(context.Background(), types.NamespacedName{Namespace: di.Namespace, Name: pvc.Name}, gotPVC))
-		assert.Contains(t, gotPVC.Finalizers, dev1alpha1.StorageManagerFinalizerName)
-		assert.Zero(t, pvcWrites, "the Expired branch's teardown must never touch the target PVC")
+		getErr := c.Get(context.Background(), types.NamespacedName{Namespace: di.Namespace, Name: pvc.Name}, gotPVC)
+		assert.True(t, apierrors.IsNotFound(getErr), "a PVC deleted after Expired must be released and gone, got %v", getErr)
+		assert.Equal(t, 1, pvcWrites, "the release is the only write to the target PVC; the Expired teardown never touches it")
 	})
 
 	t.Run("success: a terminating PVC that belongs to another import is not touched", func(t *testing.T) {

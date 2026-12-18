@@ -199,6 +199,21 @@ func (r *DataImportReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, nil
 	}
 
+	// Terminal-phase housekeeping, CreatePVC only. Once the import has reached a terminal phase (Completed,
+	// Expired or Failed) the pipeline never runs again, so the import has nothing left to protect on its
+	// target PVC: when that PVC is deleted — by the user, by the deletion of its namespace's contents, or by
+	// the teardown of the whole cluster — our finalizer is released at once instead of holding the delete
+	// until the garbage collector removes the DataImport after its retention window. A Failed import gets
+	// here after observing the user deleting its target PVC. It runs only once the terminal phase is
+	// persisted, on purpose: released any earlier, a later pass of a live pipeline could not tell a PVC the
+	// user deleted from one that was never created, and would recreate it. It runs before the Expired
+	// branch below, which returns without reaching the terminal guard.
+	if common.Phase(r.dataImport.Status.Phase).IsTerminal() && r.isCreatePVCMode() {
+		if err := r.reconcileTargetPVCRelease(ctx); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
 	// Idle-TTL expiry: the importer pod reported serverState=IdleExpired (idle >= spec.ttl with no
 	// in-flight upload — the pod enforces the window using --ttl=spec.ttl), OR a legacy object was already
 	// expired under the old condition-based mechanism (Ready=False/Expired). This is the terminal Expired
@@ -226,23 +241,12 @@ func (r *DataImportReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, nil
 	}
 
-	// Failed-phase housekeeping, CreatePVC only. A CreatePVC import fails terminally when it observes the
-	// user deleting its target PVC, so our finalizer would otherwise hold that delete until the garbage
-	// collector removes the DataImport. It runs only once Failed is persisted, on purpose: released any
-	// earlier, a later pass could not tell a PVC the user deleted from one that was never created, and
-	// would recreate it.
-	if common.Phase(r.dataImport.Status.Phase) == common.PhaseFailed && r.isCreatePVCMode() {
-		if err := r.reconcileTargetPVCRelease(ctx); err != nil {
-			return ctrl.Result{}, err
-		}
-	}
-
 	// One-shot terminal (Completed or Failed): the import is never resumed (VMOP model). Keep the body
 	// inert so a later event cannot restart the pipeline under a terminal phase — which would contradict
 	// the status and reset the GC retention clock (completionTimestamp is stamped once, at the real
 	// terminal). Completed leaves its artifact and Failed produced none; the CR (and its finalizer) is
 	// kept for the GC, whose Delete drives the deletion branch above. Expired is handled by its own branch
-	// (it still needs idempotent teardown/retry), so it is excluded here. The Failed-phase target-PVC
+	// (it still needs idempotent teardown/retry), so it is excluded here. The terminal-phase target-PVC
 	// release above is the sole exception that still runs here, and it cannot restart the pipeline.
 	if p := common.Phase(r.dataImport.Status.Phase); p.IsTerminal() && p != common.PhaseExpired {
 		logger.Info("DataImport is terminal, skipping reconcile", "phase", p)
@@ -330,6 +334,12 @@ func mutateReadyByErr(dataImport *dev1alpha1.DataImport, reconcileErr error) {
 // (Ready=False/Expired). Recognizing the legacy form keeps a migrated pre-upgrade expired object terminal
 // instead of resurrecting it into a fresh import.
 func isDataImportExpired(di *dev1alpha1.DataImport) bool {
+	// A persisted Expired phase is sticky, so it alone keeps the import in the Expired branch: the
+	// terminal-phase target-PVC release may already have let the target PVC go, and the active pipeline
+	// must never run again to recreate it, even if serverState and the Ready condition disagree.
+	if common.Phase(di.Status.Phase) == common.PhaseExpired {
+		return true
+	}
 	if common.ServerState(di.Status.ServerState) == common.ServerStateIdleExpired {
 		return true
 	}

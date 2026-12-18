@@ -359,7 +359,7 @@ func patchPVCRemoveFinalizer(ctx context.Context, c client.Client, pvc, base *co
 	return nil
 }
 
-// reconcileTargetPVCRelease lets a user-initiated delete of the failed target PVC complete: when the PVC
+// reconcileTargetPVCRelease lets a delete of the target PVC of a terminal import complete: when the PVC
 // is ours, being deleted and still carries our finalizer, it is removed; every other state issues no write.
 func (r *DataImportReconciler) reconcileTargetPVCRelease(ctx context.Context) error {
 	pvc, err := getTargetPVC(ctx, r.Client, r.dataImport)
