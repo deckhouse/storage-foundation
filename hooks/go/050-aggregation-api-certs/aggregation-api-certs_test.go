@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -145,9 +146,12 @@ func TestAggregationAPICertHook_SecretAndCABundleShareOneValuesKey(t *testing.T)
 		t.Fatalf("templates/controller/apiservice.yaml references %s.ca %d times, want 3 (two caBundles and the render guard)", valuesRef, got)
 	}
 
-	// The Deployment mounts that Secret, or the process has no certificate to serve with.
+	// The Deployment mounts that Secret, or the process has no certificate to serve with. The template
+	// passes its volumes to lib-helm as a dict, so the name is matched in either spelling: YAML
+	// (secretName: name) or a template dict ("secretName" "name").
 	deployment := repoFile(t, "templates/controller/deployment.yaml")
-	if !strings.Contains(deployment, "secretName: "+aggregationAPISecretName) {
+	mountsSecret := regexp.MustCompile(`"?secretName"?:?\s+"?` + regexp.QuoteMeta(aggregationAPISecretName) + `"?(\s|\)|$)`)
+	if !mountsSecret.MatchString(deployment) {
 		t.Fatalf("templates/controller/deployment.yaml does not mount the Secret %q", aggregationAPISecretName)
 	}
 
