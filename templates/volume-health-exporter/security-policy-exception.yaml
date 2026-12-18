@@ -1,3 +1,7 @@
+{{- $speDeckhouseVersion := ($.Values.global | default dict).deckhouseVersion | default $.Values.deckhouseVersion | default "" | toString }}
+{{- $speSupportsRussianJustification := or
+      (eq $speDeckhouseVersion "dev")
+      (and (regexMatch "^v?[0-9]+[.][0-9]+([.][0-9]+)?$" $speDeckhouseVersion) (semverCompare ">=1.79.0" $speDeckhouseVersion)) }}
 {{- if .Values.global.enabledModules | has "admission-policy-engine" }}
 ---
 apiVersion: deckhouse.io/v1alpha1
@@ -16,12 +20,29 @@ spec:
           Allow running as root (UID 0) for the volume-health-exporter.
           The pod directories of the kubelet and the node exporter textfile directory belong to root, so only root reads the volume data files of the kubelet and writes the metrics file. All capabilities are dropped, the root filesystem is read-only, the Pod mounts no ServiceAccount token and listens on no port: the probes run the exporter binary inside the container.
           Trust boundary: root with the read-only hostPath volumes below can read everything under them, which includes the contents of every volume mounted on the node and the Secret, ConfigMap and projected ServiceAccount token volumes of every Pod on the node. The exporter reads only the mount table of its own container and the vol_data.json files of the CSI volumes and calls stat() on the root of the XFS volumes, but a compromise of its image or binary exposes all of the above on that node.
+        {{- if $speSupportsRussianJustification }}
+        descriptionRu: |-
+          Контейнер `volume-health-exporter` запускается с `UID 0`, чтобы читать файлы данных томов в директориях
+          `kubelet` и записывать метрики в директорию текстовых метрик `node-exporter`. Обе директории принадлежат
+          `root`. Все возможности Linux отключены, корневая файловая система доступна только для чтения, токен
+          ServiceAccount отсутствует, под не слушает порты. Проверки запускают исполняемый файл экспортёра внутри контейнера. Через
+          тома `hostPath`, смонтированные только для чтения, процесс `root` может прочитать содержимое всех томов
+          на узле, включая Secret, ConfigMap и проецируемые токены ServiceAccount. Экспортёр читает таблицу
+          монтирования своего контейнера и файлы `vol_data.json` CSI-томов, а также проверяет корень томов XFS через
+          `stat()`. При компрометации образа или исполняемого файла остальные данные в этих директориях также
+          доступны.
+        {{- end }}
     runAsNonRoot:
       allowedValue: false
       metadata:
         description: |
           Allow running as root for the volume-health-exporter.
           The pod directories of the kubelet and the node exporter textfile directory belong to root.
+        {{- if $speSupportsRussianJustification }}
+        descriptionRu: |-
+          Контейнер `volume-health-exporter` запускается от имени `root`, чтобы работать с принадлежащими `root`
+          директориями подов `kubelet` и текстовых метрик `node-exporter`.
+        {{- end }}
   volumes:
     types:
       allowedValues:
@@ -30,6 +51,11 @@ spec:
         description: |
           Allow hostPath volumes for the volume-health-exporter.
           The exporter reads the mounts of the pod volumes on the node and reports them through the textfile collector of the node exporter.
+        {{- if $speSupportsRussianJustification }}
+        descriptionRu: |-
+          Контейнер `volume-health-exporter` монтирует тома `hostPath`, чтобы собирать сведения о томах подов на
+          узле и передавать метрики через директорию текстовых метрик `node-exporter`.
+        {{- end }}
     hostPath:
       allowedValues:
         - path: /var/lib/kubelet/pods
@@ -37,14 +63,31 @@ spec:
           metadata:
             description: |
               The pod directories of the kubelet, mounted with HostToContainer propagation. The exporter reads the mount table of the CSI volumes published into pods and the vol_data.json files the kubelet keeps next to them, and calls stat() on the root of every XFS volume to detect a shut down filesystem; it does not open the volumes or read their files.
+            {{- if $speSupportsRussianJustification }}
+            descriptionRu: |-
+              Директории подов `kubelet` монтируются с распространением `HostToContainer`. Экспортёр читает таблицу
+              смонтированных CSI-томов и файлы `vol_data.json`, которые `kubelet` хранит рядом с томами. Запрос
+              `stat()` к корню тома XFS позволяет обнаружить остановку файловой системы. Содержимое томов
+              экспортёр не читает.
+            {{- end }}
         - path: /var/lib/kubelet/plugins/kubernetes.io/csi
           readOnly: true
           metadata:
             description: |
               The staging directory of the CSI volumes, mounted with HostToContainer propagation. The exporter reads only the mount options of the staging mounts from its own mount table, to leave out a volume that the CSI driver staged read-only, such as a ReadOnlyMany claim.
+            {{- if $speSupportsRussianJustification }}
+            descriptionRu: |-
+              Директория подготовки CSI-томов монтируется с распространением `HostToContainer`. Экспортёр читает
+              параметры из собственной таблицы монтирования и исключает тома, которые CSI-драйвер подготовил
+              только для чтения, например тома `ReadOnlyMany`.
+            {{- end }}
         - path: /var/run/node-exporter-textfile
           readOnly: false
           metadata:
             description: |
               The textfile directory of the node exporter, where the exporter keeps its own metrics file for the node exporter to report.
+            {{- if $speSupportsRussianJustification }}
+            descriptionRu: |-
+              Экспортёр записывает файл метрик в директорию текстовых метрик, откуда его читает `node-exporter`.
+            {{- end }}
 {{- end }}

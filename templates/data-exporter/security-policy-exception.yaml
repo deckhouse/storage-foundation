@@ -1,3 +1,7 @@
+{{- $speDeckhouseVersion := ($.Values.global | default dict).deckhouseVersion | default $.Values.deckhouseVersion | default "" | toString }}
+{{- $speSupportsRussianJustification := or
+      (eq $speDeckhouseVersion "dev")
+      (and (regexMatch "^v?[0-9]+[.][0-9]+([.][0-9]+)?$" $speDeckhouseVersion) (semverCompare ">=1.79.0" $speDeckhouseVersion)) }}
 {{- if .Values.global.enabledModules | has "admission-policy-engine" }}
 ---
 apiVersion: deckhouse.io/v1alpha1
@@ -15,12 +19,23 @@ spec:
         description: |
           Allow running as root (UID 0) for the DataExport and DataImport servers.
           The server reads and writes the data of a user volume, whose files and directories belong to arbitrary users, and a block volume device that belongs to root. A capability takes effect only for a root process.
+        {{- if $speSupportsRussianJustification }}
+        descriptionRu: |-
+          Серверы DataExport и DataImport запускаются с `UID 0`. Они читают и записывают файлы пользовательского
+          тома с разными владельцами и блочное устройство тома, принадлежащее `root`. Необходимые возможности
+          Linux применяются к процессу, запущенному от имени `root`.
+        {{- end }}
     runAsNonRoot:
       allowedValue: false
       metadata:
         description: |
           Allow running as root for the DataExport and DataImport servers.
           The server reads and writes the data of a user volume, whose files and directories belong to arbitrary users, and a block volume device that belongs to root.
+        {{- if $speSupportsRussianJustification }}
+        descriptionRu: |-
+          Серверы DataExport и DataImport запускаются от имени `root`, чтобы читать и записывать файлы
+          пользовательского тома с разными владельцами и работать с блочным устройством, принадлежащим пользователю `root`.
+        {{- end }}
     capabilities:
       allowedValues:
         add:
@@ -31,4 +46,10 @@ spec:
         description: |
           Allow the capabilities the DataExport and DataImport servers keep after dropping all others.
           DAC_OVERRIDE lets an export read every file and directory of the exported filesystem whatever its owner and mode, and lets an import write into the target filesystem. CHOWN and FOWNER let an import restore the owner, mode and modification time of every file it receives.
+        {{- if $speSupportsRussianJustification }}
+        descriptionRu: |-
+          Серверы DataExport и DataImport используют `DAC_OVERRIDE` для доступа к файлам и директориям независимо
+          от владельца и прав доступа. При импорте `CHOWN` и `FOWNER` позволяют восстановить владельца, права
+          доступа и время изменения файлов. Остальные возможности отключены.
+        {{- end }}
 {{- end }}
