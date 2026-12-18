@@ -9,7 +9,7 @@ require (
 	github.com/deckhouse/storage-foundation/api v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/storage-foundation/common v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/storage-foundation/images/webhooks v0.0.0-00010101000000-000000000000
-	github.com/deckhouse/deckhouse v1.78.8
+	github.com/deckhouse/deckhouse v1.78.10
 	github.com/deckhouse/deckhouse/pkg/metrics-storage v0.4.0
 	github.com/go-logr/logr v1.4.4
 	github.com/kubernetes-csi/external-snapshotter/client/v8 v8.2.0
