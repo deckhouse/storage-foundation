@@ -3,7 +3,7 @@ module github.com/deckhouse/storage-foundation/images/tls-handshake-controller
 go 1.27.5
 
 require (
-	github.com/deckhouse/sds-common-lib v0.30.0
+	github.com/deckhouse/sds-common-lib v0.31.0
 	github.com/deckhouse/storage-foundation/api v0.0.0-00010101000000-000000000000
 	k8s.io/api v0.37.4
 	k8s.io/apimachinery v0.37.4
