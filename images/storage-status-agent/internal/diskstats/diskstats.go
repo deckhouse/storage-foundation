@@ -28,8 +28,8 @@ import (
 	"time"
 
 	"github.com/deckhouse/sds-common-lib/fs"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/cache"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 // cspell:ignore Mult PNFS Xprt dtsize namlen nfsv pseudoflavor wtmult xids
@@ -37,14 +37,14 @@ import (
 // ParseDiskStats reads and parses /proc/diskstats from a filesystem into a map of device stats
 // In production: pass real.GetOS()
 // In tests: pass fakeFS
-func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStats, error) {
+func ParseDiskStats(logger sdslogger.Logger, fsys fs.OS) (map[string]cache.DiskStats, error) {
 	logger.Trace("Reading /proc/diskstats")
 
 	// Open file from filesystem
 	path := "/proc/diskstats"
 	file, err := fsys.Open(path)
 	if err != nil {
-		logger.Error(err, "Failed to open diskstats file", "path", path)
+		logger.Error("Failed to open diskstats file", sdslogger.Err(err), "path", path)
 		return nil, fmt.Errorf("failed to open diskstats file %q: %w", path, err)
 	}
 	defer file.Close()
@@ -64,7 +64,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 		}
 
 		fields := strings.Fields(line)
-		fieldLogger := logger.WithValues("device", fields[2], "fieldCount", len(fields))
+		fieldLogger := logger.With("device", fields[2], "fieldCount", len(fields))
 
 		// Need at least 14 fields for basic stats (depends on kernel version)
 		if len(fields) < 14 {
@@ -104,7 +104,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.ReadIOs = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse read I/Os", "field", fields[3])
+				fieldLogger.Error("Failed to parse read I/Os", sdslogger.Err(parseErr), "field", fields[3])
 			}
 		}
 		if len(fields) > 4 {
@@ -112,7 +112,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.ReadsMerged = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse reads merged", "field", fields[4])
+				fieldLogger.Error("Failed to parse reads merged", sdslogger.Err(parseErr), "field", fields[4])
 			}
 		}
 		if len(fields) > 5 {
@@ -120,7 +120,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.SectorsRead = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse sectors read", "field", fields[5])
+				fieldLogger.Error("Failed to parse sectors read", sdslogger.Err(parseErr), "field", fields[5])
 			}
 		}
 		if len(fields) > 6 {
@@ -128,7 +128,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.TimeReadingMs = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse time reading", "field", fields[6])
+				fieldLogger.Error("Failed to parse time reading", sdslogger.Err(parseErr), "field", fields[6])
 			}
 		}
 		if len(fields) > 7 {
@@ -136,7 +136,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.WriteIOs = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse write I/Os", "field", fields[7])
+				fieldLogger.Error("Failed to parse write I/Os", sdslogger.Err(parseErr), "field", fields[7])
 			}
 		}
 		if len(fields) > 8 {
@@ -144,7 +144,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.WritesMerged = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse writes merged", "field", fields[8])
+				fieldLogger.Error("Failed to parse writes merged", sdslogger.Err(parseErr), "field", fields[8])
 			}
 		}
 		if len(fields) > 9 {
@@ -152,7 +152,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.SectorsWritten = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse sectors written", "field", fields[9])
+				fieldLogger.Error("Failed to parse sectors written", sdslogger.Err(parseErr), "field", fields[9])
 			}
 		}
 		if len(fields) > 10 {
@@ -160,7 +160,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.TimeWritingMs = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse time writing", "field", fields[10])
+				fieldLogger.Error("Failed to parse time writing", sdslogger.Err(parseErr), "field", fields[10])
 			}
 		}
 		if len(fields) > 11 {
@@ -168,7 +168,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.IOsInProgress = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse I/Os in progress", "field", fields[11])
+				fieldLogger.Error("Failed to parse I/Os in progress", sdslogger.Err(parseErr), "field", fields[11])
 			}
 		}
 		if len(fields) > 12 {
@@ -176,7 +176,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.TimeSpentIOMs = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse time spent I/O", "field", fields[12])
+				fieldLogger.Error("Failed to parse time spent I/O", sdslogger.Err(parseErr), "field", fields[12])
 			}
 		}
 		if len(fields) > 13 {
@@ -184,7 +184,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.WeightedTimeSpentIOMs = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse weighted time spent", "field", fields[13])
+				fieldLogger.Error("Failed to parse weighted time spent", sdslogger.Err(parseErr), "field", fields[13])
 			}
 		}
 
@@ -194,7 +194,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.DiscardsCompleted = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse discards completed", "field", fields[14])
+				fieldLogger.Error("Failed to parse discards completed", sdslogger.Err(parseErr), "field", fields[14])
 			}
 		}
 		if len(fields) > 15 {
@@ -202,7 +202,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.DiscardsMerged = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse discards merged", "field", fields[15])
+				fieldLogger.Error("Failed to parse discards merged", sdslogger.Err(parseErr), "field", fields[15])
 			}
 		}
 		if len(fields) > 16 {
@@ -210,7 +210,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.SectorsDiscarded = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse sectors discarded", "field", fields[16])
+				fieldLogger.Error("Failed to parse sectors discarded", sdslogger.Err(parseErr), "field", fields[16])
 			}
 		}
 		if len(fields) > 17 {
@@ -218,7 +218,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.TimeDiscardingMs = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse time discarding", "field", fields[17])
+				fieldLogger.Error("Failed to parse time discarding", sdslogger.Err(parseErr), "field", fields[17])
 			}
 		}
 		if len(fields) > 18 {
@@ -226,7 +226,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.FlushRequestsCompleted = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse flush requests", "field", fields[18])
+				fieldLogger.Error("Failed to parse flush requests", sdslogger.Err(parseErr), "field", fields[18])
 			}
 		}
 		if len(fields) > 19 {
@@ -234,7 +234,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 			if parseErr == nil {
 				stats.TimeFlushingMs = val
 			} else {
-				fieldLogger.Error(parseErr, "Failed to parse time flushing", "field", fields[19])
+				fieldLogger.Error("Failed to parse time flushing", sdslogger.Err(parseErr), "field", fields[19])
 			}
 		}
 
@@ -247,7 +247,7 @@ func ParseDiskStats(logger logger.Logger, fsys fs.OS) (map[string]cache.DiskStat
 	}
 
 	if err := scanner.Err(); err != nil {
-		logger.Error(err, "Failed to read diskstats file")
+		logger.Error("Failed to read diskstats file", sdslogger.Err(err))
 		return nil, fmt.Errorf("failed to read diskstats file: %w", err)
 	}
 

@@ -26,9 +26,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/cache"
 	"github.com/deckhouse/storage-foundation/images/storage-status-common/config"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 const probeTestTimeout = 100 * time.Millisecond
@@ -119,11 +119,11 @@ func (b *fakeMountBackend) releaseAll() {
 }
 
 func (b *fakeMountBackend) install(s *ScannerImpl) {
-	s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ logger.Logger) (cache.MountStatus, error) {
+	s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ sdslogger.Logger) (cache.MountStatus, error) {
 		call := b.enter(mp.MountPoint, probeMountStatus)
 		return cache.MountStatus{OK: true, Reason: fmt.Sprintf("checked %s id %d #%d", mp.Device, mp.MountID, call)}, nil
 	}
-	s.readMountSpace = func(mountPoint string, _ logger.Logger) (cache.MountSpace, error) {
+	s.readMountSpace = func(mountPoint string, _ sdslogger.Logger) (cache.MountSpace, error) {
 		b.enter(mountPoint, probeMountSpace)
 		return cache.MountSpace{TotalBytes: 100, FreeBytes: 50, TotalInodes: 10, FreeInodes: 5}, nil
 	}
@@ -179,7 +179,7 @@ var _ = Describe("mount probes", func() {
 	)
 
 	newScanner := func(limit, maxQueued int) {
-		log := logger.NewLoggerWrap(GinkgoLogr)
+		log := sdslogger.NewNop()
 		s = NewScannerImpl(nil, log, config.Config{NodeName: "probe-node", CmdDeadlineDuration: probeTestTimeout}, nil)
 		s.prober = newMountProber(s, limit, maxQueued, probeTestTimeout)
 		backend.install(s)
@@ -464,7 +464,7 @@ var _ = Describe("mount probes", func() {
 	It("notifies when mount space becomes known or unknown", func() {
 		cb := &recordingCallback{byPV: map[string]int{}}
 		s.SetCallback(cb)
-		s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ logger.Logger) (cache.MountStatus, error) {
+		s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ sdslogger.Logger) (cache.MountStatus, error) {
 			backend.enter(mp.MountPoint, probeMountStatus)
 			return cache.NewMountStatusOK(), nil
 		}
@@ -548,7 +548,7 @@ var _ = Describe("mount probes", func() {
 		newScanner(maxConcurrentMountProbes, maxQueuedMountProbes)
 		s.ReplaceAllMountPoints([]cache.MountPoint{healthy})
 		Eventually(func() bool { _, ok := s.GetMountStatus(healthy.MountPoint); return ok }).Should(BeTrue())
-		s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ logger.Logger) (cache.MountStatus, error) {
+		s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ sdslogger.Logger) (cache.MountStatus, error) {
 			backend.enter(mp.MountPoint, probeMountStatus)
 			return cache.NewMountStatusError("now failing"), nil
 		}
@@ -575,7 +575,7 @@ var _ = Describe("mount probes", func() {
 		newScanner(maxConcurrentMountProbes, maxQueuedMountProbes)
 		s.ReplaceAllMountPoints([]cache.MountPoint{healthy})
 		Eventually(func() bool { _, ok := s.GetMountStatus(healthy.MountPoint); return ok }).Should(BeTrue())
-		s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ logger.Logger) (cache.MountStatus, error) {
+		s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ sdslogger.Logger) (cache.MountStatus, error) {
 			backend.enter(mp.MountPoint, probeMountStatus)
 			return cache.NewMountStatusError("now failing"), nil
 		}
@@ -605,7 +605,7 @@ var _ = Describe("mount probes", func() {
 		DeferCleanup(func() { close(unblock) })
 		s.ReplaceAllMountPoints([]cache.MountPoint{healthy})
 		Eventually(func() bool { _, ok := s.GetMountStatus(healthy.MountPoint); return ok }).Should(BeTrue())
-		s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ logger.Logger) (cache.MountStatus, error) {
+		s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ sdslogger.Logger) (cache.MountStatus, error) {
 			backend.enter(mp.MountPoint, probeMountStatus)
 			return cache.NewMountStatusError("now failing"), nil
 		}
@@ -625,13 +625,13 @@ var _ = Describe("mount probes", func() {
 	It("notifies every real space change, including 94.99% to 95.01% full, while the status stays the same", func() {
 		cb := &recordingCallback{byPV: map[string]int{}}
 		s.SetCallback(cb)
-		s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ logger.Logger) (cache.MountStatus, error) {
+		s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ sdslogger.Logger) (cache.MountStatus, error) {
 			backend.enter(mp.MountPoint, probeMountStatus)
 			return cache.NewMountStatusOK(), nil
 		}
 		var spaceMu sync.Mutex
 		free := uint64(501) // 94.99% full
-		s.readMountSpace = func(mountPoint string, _ logger.Logger) (cache.MountSpace, error) {
+		s.readMountSpace = func(mountPoint string, _ sdslogger.Logger) (cache.MountSpace, error) {
 			backend.enter(mountPoint, probeMountSpace)
 			spaceMu.Lock()
 			defer spaceMu.Unlock()
@@ -753,7 +753,7 @@ var _ = Describe("mount probes", func() {
 	})
 
 	It("records a failed check as unknown", func() {
-		s.testMountStatus = func(*cache.MountPoint, map[string]*cache.DiskStatsCache, map[string]*cache.FilesystemStats, logger.Logger) (cache.MountStatus, error) {
+		s.testMountStatus = func(*cache.MountPoint, map[string]*cache.DiskStatsCache, map[string]*cache.FilesystemStats, sdslogger.Logger) (cache.MountStatus, error) {
 			return cache.MountStatus{}, errors.New("boom")
 		}
 		s.ReplaceAllMountPoints([]cache.MountPoint{healthy})

@@ -29,8 +29,8 @@ import (
 	"time"
 
 	"github.com/deckhouse/sds-common-lib/fs"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/cache"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 // cspell:ignore Mult PNFS Xprt dtsize namlen nfsv pseudoflavor wtmult xids
@@ -39,13 +39,13 @@ import (
 // Returns a map of mount point paths to their filesystem stats
 // In production: pass real.GetOS()
 // In tests: pass fakeFS
-func ParseMountstats(logger logger.Logger, fsys fs.OS) (map[string]*cache.FilesystemStats, error) {
+func ParseMountstats(logger sdslogger.Logger, fsys fs.OS) (map[string]*cache.FilesystemStats, error) {
 	logger.Trace("Reading /proc/self/mountstats")
 
 	path := "/proc/self/mountstats"
 	file, err := fsys.Open(path)
 	if err != nil {
-		logger.Error(err, "Failed to open mountstats file", "path", path)
+		logger.Error("Failed to open mountstats file", sdslogger.Err(err), "path", path)
 		return nil, fmt.Errorf("failed to open mountstats file %q: %w", path, err)
 	}
 	defer file.Close()
@@ -447,7 +447,7 @@ func ParseMountstats(logger logger.Logger, fsys fs.OS) (map[string]*cache.Filesy
 			if strings.TrimSpace(line) != "" {
 				logger := logger
 				if currentStats != nil {
-					logger.WithValues(
+					logger.With(
 						"mountPoint", currentStats.MountPoint)
 				}
 				logger.Trace("Unparsed mountstats line",
@@ -462,7 +462,7 @@ func ParseMountstats(logger logger.Logger, fsys fs.OS) (map[string]*cache.Filesy
 	}
 
 	if err := scanner.Err(); err != nil {
-		logger.Error(err, "Failed to read mountstats file")
+		logger.Error("Failed to read mountstats file", sdslogger.Err(err))
 		return nil, fmt.Errorf("failed to read mountstats file: %w", err)
 	}
 

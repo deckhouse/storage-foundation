@@ -24,13 +24,13 @@ import (
 
 	"github.com/deckhouse/sds-common-lib/fs"
 	"github.com/deckhouse/sds-common-lib/fs/fake"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/kmsg"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 var _ = Describe("StartKernelMessageStream device extraction", func() {
 	var (
-		mockLogger  logger.Logger
+		mockLogger  sdslogger.Logger
 		fakeFS      fs.OS
 		kmsgContent string
 		messageChan <-chan kmsg.KernelMessage
@@ -38,7 +38,7 @@ var _ = Describe("StartKernelMessageStream device extraction", func() {
 	)
 
 	BeforeEach(func() {
-		mockLogger = logger.NewLoggerWrap(GinkgoLogr)
+		mockLogger = sdslogger.NewNop()
 	})
 
 	JustBeforeEach(func(ctx SpecContext) {
@@ -215,12 +215,12 @@ var _ = Describe("StartKernelMessageStream device extraction", func() {
 
 var _ = Describe("StartKernelMessageStream", func() {
 	var (
-		mockLogger logger.Logger
+		mockLogger sdslogger.Logger
 		fakeFS     fs.OS
 	)
 
 	BeforeEach(func() {
-		mockLogger = logger.NewLoggerWrap(GinkgoLogr)
+		mockLogger = sdslogger.NewNop()
 		var err error
 		fakeFS, err = fake.NewBuilder("/").Build()
 		Expect(err).NotTo(HaveOccurred())

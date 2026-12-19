@@ -43,6 +43,7 @@ import (
 
 	"github.com/deckhouse/sds-common-lib/fs"
 	"github.com/deckhouse/sds-common-lib/fs/real"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/sds-replicated-volume/images/agent/pkg/drbdutils"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/cache"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/cgroupstat"
@@ -55,7 +56,6 @@ import (
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/procstat"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/udev"
 	"github.com/deckhouse/storage-foundation/images/storage-status-common/config"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 const ProcessVirtualDiskMounts = false
@@ -216,7 +216,7 @@ func (f *FunctionCallback) OnScannerChanged(change ScannerChange) {
 type ScannerImpl struct {
 	mounts     mountinfo.Reader
 	cache      *cache.Cache
-	log        logger.Logger
+	log        sdslogger.Logger
 	cfg        config.Config
 	fileSystem fs.OS
 
@@ -236,16 +236,16 @@ type ScannerImpl struct {
 	prober *mountProber
 	// testMountStatus and readMountSpace are the blocking checks behind the
 	// probes, replaceable in tests.
-	testMountStatus func(mp *cache.MountPoint, diskStats map[string]*cache.DiskStatsCache, filesystemStats map[string]*cache.FilesystemStats, log logger.Logger) (cache.MountStatus, error)
-	readMountSpace  func(mountPoint string, log logger.Logger) (cache.MountSpace, error)
+	testMountStatus func(mp *cache.MountPoint, diskStats map[string]*cache.DiskStatsCache, filesystemStats map[string]*cache.FilesystemStats, log sdslogger.Logger) (cache.MountStatus, error)
+	readMountSpace  func(mountPoint string, log sdslogger.Logger) (cache.MountSpace, error)
 }
 
 var _ MonitorListener = (*ScannerImpl)(nil)
 
-func NewScannerImpl(mounts mountinfo.Reader, log logger.Logger, cfg config.Config, fileSystem fs.OS) *ScannerImpl {
+func NewScannerImpl(mounts mountinfo.Reader, log sdslogger.Logger, cfg config.Config, fileSystem fs.OS) *ScannerImpl {
 	s := &ScannerImpl{
 		mounts:     mounts,
-		log:        log.WithName("scanner"),
+		log:        log.Named("scanner"),
 		cfg:        cfg,
 		fileSystem: fileSystem,
 		cache:      cache.New(),
@@ -265,7 +265,7 @@ func NewScannerImpl(mounts mountinfo.Reader, log logger.Logger, cfg config.Confi
 	return s
 }
 
-func NewScanner(mounts mountinfo.Reader, log logger.Logger, cfg config.Config) (Scanner, MonitorListener) {
+func NewScanner(mounts mountinfo.Reader, log sdslogger.Logger, cfg config.Config) (Scanner, MonitorListener) {
 	s := NewScannerImpl(mounts, log, cfg, real.GetOS())
 	return s, s
 }
@@ -327,7 +327,7 @@ func (s *ScannerImpl) ScanMounts(ctx context.Context) error {
 	diskStatsStart := time.Now()
 	diskStats, err := diskstats.ParseDiskStats(log, s.fileSystem)
 	if err != nil {
-		log.Error(err, "failed to parse disk stats")
+		log.Error("failed to parse disk stats", sdslogger.Err(err))
 		// Don't return error here as it's not critical
 	} else {
 		s.cache.ReplaceAllDiskStats(diskStats)
@@ -338,7 +338,7 @@ func (s *ScannerImpl) ScanMounts(ctx context.Context) error {
 	filesystemStatsStart := time.Now()
 	filesystemStats, err := fsstats.ParseMountstats(log, s.fileSystem)
 	if err != nil {
-		log.Error(err, "failed to parse filesystem stats")
+		log.Error("failed to parse filesystem stats", sdslogger.Err(err))
 		// Don't return error here as it's not critical
 	} else {
 		s.cache.ReplaceAllFilesystemStats(filesystemStats)
@@ -349,7 +349,7 @@ func (s *ScannerImpl) ScanMounts(ctx context.Context) error {
 	fsHealthStart := time.Now()
 	err = s.checkFilesystemHealth(ctx)
 	if err != nil {
-		log.Error(err, "filesystem health check failed")
+		log.Error("filesystem health check failed", sdslogger.Err(err))
 		// Don't return error here as it's not critical for mount scanning
 	} else {
 		log.Trace("filesystem health check completed", "duration", time.Since(fsHealthStart).String())
@@ -362,10 +362,10 @@ func (s *ScannerImpl) ScanMounts(ctx context.Context) error {
 	blockedStart := time.Now()
 	blockedCount, err := procstat.CountBlockedProcesses(s.fileSystem, log)
 	if err != nil {
-		log.Error(err, "failed to count blocked processes")
+		log.Error("failed to count blocked processes", sdslogger.Err(err))
 		// Don't return error here as it's not critical for mount scanning
 	} else {
-		monitoring.GetMetrics(s.cfg.NodeName).BlockedProcesses().Set(float64(blockedCount))
+		monitoring.GetMetrics(s.cfg.NodeName).SetBlockedProcesses(blockedCount)
 		log.Trace("blocked process count completed", "duration", time.Since(blockedStart).String(), "blockedCount", blockedCount)
 	}
 
@@ -388,7 +388,7 @@ func (s *ScannerImpl) ScanMounts(ctx context.Context) error {
 func (s *ScannerImpl) scanMountPoints() error {
 	mountPoints, err := s.mounts.GetMountPoints()
 	if err != nil {
-		s.log.Error(err, "unable to read mount points")
+		s.log.Error("unable to read mount points", sdslogger.Err(err))
 		return err
 	}
 	s.ReplaceAllMountPoints(mountPoints)
@@ -437,13 +437,13 @@ func (s *ScannerImpl) FindPodMountByMountPoint(mountPoint string) *PodMount {
 
 // findPodMountsForDRBDResource finds pod mounts that use the specified DRBD resource
 func (s *ScannerImpl) findPodMountsForDRBDResource(drbdResource *drbdutils.Resource) []PodMount {
-	log := s.log.WithValues("function", "findPodMountsForDRBDResource")
+	log := s.log.With("function", "findPodMountsForDRBDResource")
 	if drbdResource == nil {
 		log.Trace("DRBD resource is nil, returning empty slice")
 		return []PodMount{}
 	}
 
-	log = log.WithValues("drbdResource", drbdResource.Name, "devices", drbdResource.Devices)
+	log = log.With("drbdResource", drbdResource.Name, "devices", drbdResource.Devices)
 
 	// Get matching mount points from cache (with mutex locked)
 	matchingMountPoints := s.cache.FindMountPointsForDRBDResource(drbdResource)
@@ -478,7 +478,7 @@ func (s *ScannerImpl) FindMultipathInfoByPodMount(podMount PodMount) (MultipathI
 
 // FindDiskStatsByPodMount finds disk stats for a given pod mount
 func (s *ScannerImpl) FindDiskStatsByPodMount(podMount PodMount) (*cache.DiskStatsCache, bool) {
-	log := s.log.WithValues("podMount", podMount)
+	log := s.log.With("podMount", podMount)
 	if podMount.MountPoint == nil {
 		log.Trace("Nil mountPoint")
 		return nil, false
@@ -493,7 +493,7 @@ func (s *ScannerImpl) FindDiskStatsByPodMount(podMount PodMount) (*cache.DiskSta
 
 	// Use helper function to find udev data by mount point
 	for udevData := range s.iterUdevDataByMountPoint(podMount.MountPoint) {
-		log := log.WithValues("udevData", udevData)
+		log := log.With("udevData", udevData)
 		if devName, devNameFound := udevData.Properties["DEVNAME"]; devNameFound {
 			stats, err := s.cache.FindDiskStatsByDevice(devName)
 			if err == nil {
@@ -509,7 +509,7 @@ func (s *ScannerImpl) FindDiskStatsByPodMount(podMount PodMount) (*cache.DiskSta
 
 // FindDRBDStatusByPodMount finds DRBD status for a given pod mount
 func (s *ScannerImpl) FindDRBDStatusByPodMount(podMount PodMount) (DRBDResource, bool) {
-	log := s.log.WithValues(
+	log := s.log.With(
 		"function", "FindDRBDStatusByPodMount",
 		"podMount", podMount)
 
@@ -534,13 +534,13 @@ func (s *ScannerImpl) FindDRBDStatusByPodMount(podMount PodMount) (DRBDResource,
 		return minor
 	}()
 
-	log = log.WithValues(
+	log = log.With(
 		"hasDRBDPrefix", hasDRBDPrefix,
 		"minor", minor,
 	)
 
 	if found {
-		log = log.WithValues("resource", resource)
+		log = log.With("resource", resource)
 		log.Trace("resource found by name")
 		if hasDRBDPrefix {
 			if minor >= 0 {
@@ -574,7 +574,7 @@ func (s *ScannerImpl) FindDRBDStatusByPodMount(podMount PodMount) (DRBDResource,
 // It recursively checks slaves to find DRBD devices or multipath devices that can be used to determine backend readiness.
 // For example, if there's an LVM volume on top of a DRBD device, it will find and return the DRBD resource.
 func (s *ScannerImpl) FindStorageBackendByPodMount(podMount PodMount) (StorageBackendResult, error) {
-	log := s.log.WithValues(
+	log := s.log.With(
 		"function", "FindStorageBackendByPodMount",
 		"podMount", podMount)
 
@@ -643,7 +643,7 @@ func (s *ScannerImpl) FindStorageBackendByPodMount(podMount PodMount) (StorageBa
 
 // classifyStorageBackendResult reports whether result represents a known
 // storage backend, logging which one was found.
-func classifyStorageBackendResult(result StorageBackendResult, log logger.Logger) (bool, StorageBackendResult) {
+func classifyStorageBackendResult(result StorageBackendResult, log sdslogger.Logger) (bool, StorageBackendResult) {
 	switch {
 	case result.DRBDResource != nil:
 		log.Info("Found DRBD resource",
@@ -676,7 +676,7 @@ func classifyStorageBackendResult(result StorageBackendResult, log logger.Logger
 // (major:minor), read via stat, is what actually identifies the device.
 // /sys/dev/block/<major>:<minor> is a standard symlink the kernel always
 // provides to the device's real sysfs directory.
-func (s *ScannerImpl) resolveBlockSpecialDevicePath(mountPoint string, log logger.Logger) (string, bool) {
+func (s *ScannerImpl) resolveBlockSpecialDevicePath(mountPoint string, log sdslogger.Logger) (string, bool) {
 	info, err := s.fileSystem.Stat(mountPoint)
 	if err != nil {
 		log.Trace("Could not stat mount point for device-number resolution", "mountPoint", mountPoint, "error", err)
@@ -702,7 +702,7 @@ func (s *ScannerImpl) resolveBlockSpecialDevicePath(mountPoint string, log logge
 
 // checkKnownDeviceType checks if the device is a known storage backend type (DRBD or multipath).
 // Returns true if the device is a known type and the result is populated, false otherwise.
-func (s *ScannerImpl) checkKnownDeviceType(udevData *cache.UdevData, log logger.Logger) (StorageBackendResult, bool) {
+func (s *ScannerImpl) checkKnownDeviceType(udevData *cache.UdevData, log sdslogger.Logger) (StorageBackendResult, bool) {
 	result := StorageBackendResult{}
 
 	if udevData == nil {
@@ -821,14 +821,14 @@ func (s *ScannerImpl) checkKnownDeviceType(udevData *cache.UdevData, log logger.
 // and if not, recursively traverses its slaves.
 // maxDepth limits the maximum recursion depth and is decremented on each recursive call.
 // Returns an error if maxDepth goes negative (recursion depth exceeded).
-func (s *ScannerImpl) findBackendInDeviceRecursively(devicePath string, maxDepth int, log logger.Logger) (StorageBackendResult, error) {
-	log = log.WithValues("devicePath", devicePath, "maxDepth", maxDepth)
+func (s *ScannerImpl) findBackendInDeviceRecursively(devicePath string, maxDepth int, log sdslogger.Logger) (StorageBackendResult, error) {
+	log = log.With("devicePath", devicePath, "maxDepth", maxDepth)
 	log.Trace("Checking device for storage backend", "devicePath", devicePath)
 	result := StorageBackendResult{}
 
 	// Check if we've exceeded the maximum recursion depth
 	if maxDepth < 0 {
-		log.Error(fmt.Errorf("maximum recursion depth exceeded"), "Recursion depth limit reached",
+		log.Error("Recursion depth limit reached", sdslogger.Err(fmt.Errorf("maximum recursion depth exceeded")),
 			"devicePath", devicePath,
 			"maxDepth", maxDepth)
 		return result, fmt.Errorf("maximum recursion depth exceeded for device path %s", devicePath)
@@ -839,14 +839,14 @@ func (s *ScannerImpl) findBackendInDeviceRecursively(devicePath string, maxDepth
 	if err != nil {
 		return result, fmt.Errorf("reading stats: %w", err)
 	}
-	log = log.WithValues("stats", stats)
+	log = log.With("stats", stats)
 
 	if stats.Mode()&fs.ModeSymlink != 0 {
 		// Resolve the path as a symlink (DEVPATH might be a symlink in /sys)
 		// For sysfs paths, we need to resolve them to get the actual device path
 		resolvedPath, err := s.fileSystem.ReadLink(devicePath)
 		if err != nil {
-			log.Error(err, "Error reading symlink")
+			log.Error("Error reading symlink", sdslogger.Err(err))
 			return result, fmt.Errorf("reading link: %w", err)
 		}
 		log.Trace("Symlink read", "target", resolvedPath)
@@ -862,20 +862,20 @@ func (s *ScannerImpl) findBackendInDeviceRecursively(devicePath string, maxDepth
 
 		// Verify the resolved path exists
 		if _, err := s.fileSystem.Stat(resolvedPath); err != nil {
-			log.Error(err, "Resolved symlink target does not exist", "resolvedPath", resolvedPath)
+			log.Error("Resolved symlink target does not exist", sdslogger.Err(err), "resolvedPath", resolvedPath)
 			return result, fmt.Errorf("resolved symlink target does not exist: %w", err)
 		}
 
 		devicePath = resolvedPath
 	}
 
-	log = log.WithValues("devicePath", devicePath)
+	log = log.With("devicePath", devicePath)
 
 	// Find udev data by exact DEVPATH
 	log.Trace("Looking for udev data by DEVPATH")
 	udevData, found := s.cache.GetUdevDataByDEVPATH(devicePath)
 	if found {
-		log = log.WithValues("udevData", udevData)
+		log = log.With("udevData", udevData)
 		log.Trace("Found udev data for device")
 	}
 
@@ -893,15 +893,15 @@ func (s *ScannerImpl) findBackendInDeviceRecursively(devicePath string, maxDepth
 	// If type is unknown or udev data not found, iterate slaves and call findBackendInDeviceRecursively for each slave
 	// Construct the slaves path from the device path
 	slavesPath := filepath.Join(devicePath, "slaves")
-	log = log.WithValues("slavesPath", slavesPath)
+	log = log.With("slavesPath", slavesPath)
 	log.Trace("Checking for slaves")
 	slaves, err := s.fileSystem.ReadDir(slavesPath)
 	if err != nil {
-		log.Error(err, "Failed to read device's slaves directory")
+		log.Error("Failed to read device's slaves directory", sdslogger.Err(err))
 		return result, fmt.Errorf("reading slaves directory: %w", err)
 	}
 
-	log = log.WithValues("slaves", slaves)
+	log = log.With("slaves", slaves)
 
 	nextMaxDepth := maxDepth - 1
 	log.Info("Found slaves for device, recursively checking")
@@ -913,7 +913,7 @@ func (s *ScannerImpl) findBackendInDeviceRecursively(devicePath string, maxDepth
 		if slaveEntry.Name() == "." || slaveEntry.Name() == ".." {
 			continue
 		}
-		log := log.WithValues("slave", slaveEntry)
+		log := log.With("slave", slaveEntry)
 		log.Trace("Recursively checking slave for storage backend")
 
 		slaveResult, err := s.findBackendInDeviceRecursively(filepath.Join(slavesPath, slaveEntry.Name()), nextMaxDepth, log)
@@ -1117,7 +1117,7 @@ func (s *ScannerImpl) probeCurrent(t probeTarget) bool {
 
 func (s *ScannerImpl) probe(kind probeKind, t probeTarget) func() func() {
 	mp := t.mount
-	log := s.log.WithValues("function", "probe", "kind", kind.String(), "mountPoint", mp.MountPoint)
+	log := s.log.With("function", "probe", "kind", kind.String(), "mountPoint", mp.MountPoint)
 
 	switch kind {
 	case probeMountStatus:
@@ -1168,17 +1168,17 @@ func (s *ScannerImpl) probe(kind probeKind, t probeTarget) func() func() {
 
 func (s *ScannerImpl) probeUnknown(kind probeKind, t probeTarget, reason probeUnknownReason, timeout time.Duration) func() {
 	mp := t.mount
-	log := s.log.WithValues("function", "probeUnknown", "kind", kind.String(), "mountPoint", mp.MountPoint)
+	log := s.log.With("function", "probeUnknown", "kind", kind.String(), "mountPoint", mp.MountPoint)
 
 	switch reason {
 	case probeQueueFull:
-		log.Error(fmt.Errorf("more than %d mount points wait for a probe", maxQueuedMountProbes), "mount probe queue is full, marking as unknown")
+		log.Error("mount probe queue is full, marking as unknown", sdslogger.Err(fmt.Errorf("more than %d mount points wait for a probe", maxQueuedMountProbes)))
 	case probeNotStarted:
-		log.Error(fmt.Errorf("mount probe did not start within %s", timeout),
-			"mount probe is waiting behind a stuck probe of the same mount or for a free slot, marking as unknown")
+		log.Error("mount probe is waiting behind a stuck probe of the same mount or for a free slot, marking as unknown",
+			sdslogger.Err(fmt.Errorf("mount probe did not start within %s", timeout)))
 	case probeTimedOut:
 		if kind == probeMountSpace {
-			log.Error(fmt.Errorf("mount space check exceeded %s", timeout), "mount space check timed out, marking as unknown")
+			log.Error("mount space check timed out, marking as unknown", sdslogger.Err(fmt.Errorf("mount space check exceeded %s", timeout)))
 			break
 		}
 		logMsg := "mount health check timed out, marking as unknown"
@@ -1191,7 +1191,7 @@ func (s *ScannerImpl) probeUnknown(kind probeKind, t probeTarget, reason probeUn
 			// a different place to look than "unresponsive NFS server" would.
 			logMsg = "FUSE-backed mount health check timed out (userspace FUSE server likely gone or wedged), marking as unknown"
 		}
-		log.Error(fmt.Errorf("mount health check exceeded %s", timeout), logMsg)
+		log.Error(logMsg, sdslogger.Err(fmt.Errorf("mount health check exceeded %s", timeout)))
 	}
 
 	var notify func()
@@ -1210,7 +1210,7 @@ func (s *ScannerImpl) updateWritabilityForDevice(udevData *cache.UdevData) error
 		return fmt.Errorf("udevData is nil")
 	}
 
-	log := s.log.WithValues(
+	log := s.log.With(
 		"function", "updateWritabilityForDevice",
 	)
 
@@ -1223,7 +1223,7 @@ func (s *ScannerImpl) updateWritabilityForDevice(udevData *cache.UdevData) error
 		// Check if this pod mount uses the device
 		if s.isMountPointUsingDevice(*podMount.MountPoint, udevData) {
 			foundMatchingPodMounts = true
-			log := log.WithValues(
+			log := log.With(
 				"podUID", podMount.PodUID,
 				"pvName", podMount.PvName,
 				"mountType", podMount.MountType.String(),
@@ -1324,7 +1324,7 @@ func (s *ScannerImpl) onDiskStatsChanged(c cache.DiskStatsChange) {
 	deviceName := c.Key
 	newStats := c.New
 
-	log := s.log.WithValues(
+	log := s.log.With(
 		"device", deviceName,
 		"callback", "onDiskStatsChanged",
 		"stats", newStats,
@@ -1341,13 +1341,13 @@ func (s *ScannerImpl) onDiskStatsChanged(c cache.DiskStatsChange) {
 	pv := ""
 	// Update health for affected mount points
 	for _, mountPoint := range s.cache.FindMountPointsByDeviceName(deviceName) {
-		log := log.WithValues("mountPoint", mountPoint)
+		log := log.With("mountPoint", mountPoint)
 		podMount, err := ConvertMountPointToPodMount(&mountPoint)
 		if err != nil {
 			log.Trace("Mount point is not a pod mount", "mountPoint", mountPoint, "error", err)
 			continue
 		}
-		log = log.WithValues("podMount", podMount)
+		log = log.With("podMount", podMount)
 		found = true
 		if pv == "" {
 			pv = podMount.PvName
@@ -1408,7 +1408,7 @@ func (s *ScannerImpl) onFilesystemStatsChanged(c cache.FilesystemStatsChange) {
 	mountPoint := c.Key
 	newStats := c.New
 
-	log := s.log.WithValues(
+	log := s.log.With(
 		"mountPoint", mountPoint,
 		"callback", "onFilesystemStatsChanged",
 		"stats", newStats,
@@ -1482,7 +1482,7 @@ func (s *ScannerImpl) recordNFSRPCMetrics(mountPoint, pv string, nfs *cache.NFSS
 // io.stat as gauges. One cgroup per pod, not per volume, so this records
 // once per unique pod UID even if a pod mounts multiple volumes. Returns
 // how many distinct pods were recorded, for logging.
-func (s *ScannerImpl) recordPodIOMetrics(log logger.Logger) int {
+func (s *ScannerImpl) recordPodIOMetrics(log sdslogger.Logger) int {
 	visited := make(map[string]struct{})
 	recorded := 0
 	m := monitoring.GetMetrics(s.cfg.NodeName)
@@ -1553,8 +1553,8 @@ func (s *ScannerImpl) sweepStaleDeviceMetrics() {
 
 // onStatusChanged processes status changes
 func (s *ScannerImpl) onStatusChanged(c cache.StatusChange) {
-	log := s.log.WithValues("callback", "onStatusChanged")
-	log = log.WithValues("change", c)
+	log := s.log.With("callback", "onStatusChanged")
+	log = log.With("change", c)
 
 	// Check if callback is registered
 	if s.currentCallback() == nil {
@@ -1574,12 +1574,12 @@ func (s *ScannerImpl) onMountPointChanged(c cache.MountPointChange) {
 	oldMP := c.Old
 	newMP := c.New
 
-	log := s.log.WithValues("callback", "onMountPointChanged")
+	log := s.log.With("callback", "onMountPointChanged")
 	if oldMP != nil {
-		log = log.WithValues("old", oldMP)
+		log = log.With("old", oldMP)
 	}
 	if newMP != nil {
-		log = log.WithValues("new", newMP)
+		log = log.With("new", newMP)
 	}
 
 	log.Trace("Processing mount point change")
@@ -1763,7 +1763,7 @@ func (s *ScannerImpl) HandleUdevEvent(device *netlink.UEvent) {
 
 	// Process the udev event and store it in the cache
 	if err := s.cache.ProcessUdevEvent(device); err != nil {
-		s.log.Error(err, "failed to process udev event", "device", device.KObj)
+		s.log.Error("failed to process udev event", sdslogger.Err(err), "device", device.KObj)
 		return
 	}
 }
@@ -1881,7 +1881,7 @@ func (s *ScannerImpl) updateMultipathCacheForPodMount(podMount PodMount, udevDat
 	}
 
 	if err != nil {
-		s.log.Error(err, "failed to parse multipath info from udev data",
+		s.log.Error("failed to parse multipath info from udev data", sdslogger.Err(err),
 			"mountPoint", podMount.MountPoint.MountPoint,
 			"udevData", udevData)
 		return
@@ -1907,7 +1907,7 @@ func (s *ScannerImpl) FillUdevDataCache(devices []crawler.Device) {
 	udevDataMap := make(map[cache.DeviceID]cache.UdevData, len(devices))
 	for i := range devices {
 		device := &devices[i]
-		log := log.WithValues("device", device)
+		log := log.With("device", device)
 
 		// these devices doesn't have MAJOR MINOR for sure. Skipping
 		if subsystem := device.Env["SUBSYSTEM"]; subsystem == "nvmem" ||
@@ -1922,7 +1922,7 @@ func (s *ScannerImpl) FillUdevDataCache(devices []crawler.Device) {
 
 		udevData, err := udev.NewUdevDataFromCrawlerDevice(s.fileSystem, device)
 		if err != nil {
-			log.Error(err, "failed to extract device ID from udev device. Skipping")
+			log.Error("failed to extract device ID from udev device. Skipping", sdslogger.Err(err))
 			continue
 		}
 		udevDataMap[udevData.DeviceID] = udevData
@@ -2137,12 +2137,12 @@ func (s *ScannerImpl) onUdevDataChanged(c cache.UdevDataChange) {
 	} else if newData != nil {
 		deviceID = newData.DeviceID
 	}
-	log := s.log.WithValues("deviceID", deviceID.String(), "callback", "onUdevDataChanged")
+	log := s.log.With("deviceID", deviceID.String(), "callback", "onUdevDataChanged")
 	if oldData != nil {
-		log = log.WithValues("old", oldData)
+		log = log.With("old", oldData)
 	}
 	if newData != nil {
-		log = log.WithValues("new", newData)
+		log = log.With("new", newData)
 	}
 	log.Trace("udev data changed")
 
@@ -2166,7 +2166,7 @@ func (s *ScannerImpl) onUdevDataChanged(c cache.UdevDataChange) {
 func (s *ScannerImpl) processUdevDataChange(deviceID cache.DeviceID, oldData, newData *cache.UdevData) {
 	// Handle device removal - check old data symlinks
 	if oldData != nil && newData == nil {
-		log := s.log.WithValues("device", deviceID.String())
+		log := s.log.With("device", deviceID.String())
 
 		// Check if this was a multipath device and remove it
 		for _, symlink := range oldData.Devlinks {
@@ -2184,7 +2184,7 @@ func (s *ScannerImpl) processUdevDataChange(deviceID cache.DeviceID, oldData, ne
 		return
 	}
 
-	log := s.log.WithValues("device", deviceID.String())
+	log := s.log.With("device", deviceID.String())
 
 	// Check if this is a multipath device
 	multipathInfo, err := ParseUdevDataForMultipath(newData)
@@ -2195,7 +2195,7 @@ func (s *ScannerImpl) processUdevDataChange(deviceID cache.DeviceID, oldData, ne
 	}
 
 	if err != nil {
-		log.Error(err, "failed to parse multipath info from udev data",
+		log.Error("failed to parse multipath info from udev data", sdslogger.Err(err),
 			"device", deviceID.String())
 		return
 	}
@@ -2213,7 +2213,7 @@ func (s *ScannerImpl) processUdevDataChange(deviceID cache.DeviceID, oldData, ne
 
 // updateMultipathInfoByPodMount updates multipath info in cache based on udev events related to the specific pod mount
 func (s *ScannerImpl) updateMultipathInfoByPodMount(podMount *PodMount) {
-	log := s.log.WithValues("action", "updateMultipathInfoByPodMount",
+	log := s.log.With("action", "updateMultipathInfoByPodMount",
 		"podMount", podMount)
 
 	log.Debug("Looking for udev events related to pod mount device")
@@ -2222,7 +2222,7 @@ func (s *ScannerImpl) updateMultipathInfoByPodMount(podMount *PodMount) {
 
 	// Process all related udev data entries
 	for udevData := range s.iterUdevDataByMountPoint(podMount.MountPoint) {
-		log := log.WithValues("udevData", udevData)
+		log := log.With("udevData", udevData)
 
 		// Check if this device has multipath information
 		multipathInfo, err := ParseUdevDataForMultipath(&udevData)
@@ -2233,11 +2233,11 @@ func (s *ScannerImpl) updateMultipathInfoByPodMount(podMount *PodMount) {
 		}
 
 		if err != nil {
-			log.Error(err, "failed to parse multipath info from udev data")
+			log.Error("failed to parse multipath info from udev data", sdslogger.Err(err))
 			continue
 		}
 
-		log = log.WithValues("multipathInfo", multipathInfo)
+		log = log.With("multipathInfo", multipathInfo)
 		log.Info("Found multipath device related to pod mount, updating cache")
 
 		// Store the multipath info in cache, which will automatically trigger callbacks
@@ -2265,13 +2265,13 @@ func (s *ScannerImpl) iterUdevDataByMountPoint(mountPoint *MountPoint) iter.Seq[
 
 // isUdevDataRelatedMountPoint checks if udev data is related to the specified device by checking symlinks
 func (s *ScannerImpl) isUdevDataRelatedMountPoint(udevData cache.UdevData, mountPoint *MountPoint) bool {
-	log := s.log.WithValues("udevData", udevData, "mountPoint", mountPoint)
+	log := s.log.With("udevData", udevData, "mountPoint", mountPoint)
 	// Check if any of the symlinks match the device path
 	for _, symlink := range udevData.Devlinks {
-		log := log.WithValues("symlink", symlink)
+		log := log.With("symlink", symlink)
 		// Handle case where symlink might already have /dev/ prefix (defensive programming)
 		fullSymlinkPath := normalizeDevicePath(symlink)
-		log = log.WithValues("fullSymlinkPath", fullSymlinkPath)
+		log = log.With("fullSymlinkPath", fullSymlinkPath)
 		if fullSymlinkPath == mountPoint.Device {
 			log.Trace("Found symlink for device path")
 			return true
@@ -2296,12 +2296,12 @@ func (s *ScannerImpl) onMultipathInfoChanged(c cache.MultipathInfoChange) {
 	} else if newInfo != nil {
 		deviceName = newInfo.Device
 	}
-	log := s.log.WithValues("device", deviceName)
+	log := s.log.With("device", deviceName)
 	if oldInfo != nil {
-		log = log.WithValues("old", oldInfo)
+		log = log.With("old", oldInfo)
 	}
 	if newInfo != nil {
-		log = log.WithValues("new", newInfo)
+		log = log.With("new", newInfo)
 	}
 
 	log.Trace("multipath info changed")
@@ -2350,12 +2350,12 @@ func (s *ScannerImpl) onMountStatusChanged(c cache.MountStatusChange) {
 	mountPoint := c.Key
 	oldStatus := c.Old
 	newStatus := c.New
-	log := s.log.WithValues("mountPoint", mountPoint)
+	log := s.log.With("mountPoint", mountPoint)
 	if oldStatus != nil {
-		log = log.WithValues("old", oldStatus)
+		log = log.With("old", oldStatus)
 	}
 	if newStatus != nil {
-		log = log.WithValues("new", newStatus)
+		log = log.With("new", newStatus)
 	}
 
 	log.Trace("mount status changed")
@@ -2407,7 +2407,7 @@ func (s *ScannerImpl) updateWritabilityForMultipathDevice(deviceName string) {
 		return
 	}
 
-	log := s.log.WithValues(
+	log := s.log.With(
 		"function", "updateWritabilityForMultipathDevice",
 	)
 	log.Trace("Updating writability for multipath device", "device", deviceName)
@@ -2422,7 +2422,7 @@ func (s *ScannerImpl) updateWritabilityForMultipathDevice(deviceName string) {
 		// Check if this pod mount uses the multipath device
 		if s.isMountPointUsingMultipathDevice(*podMount.MountPoint, deviceName) {
 			foundMatchingPodMounts = true
-			log := log.WithValues(
+			log := log.With(
 				"podUID", podMount.PodUID,
 				"pvName", podMount.PvName,
 				"mountType", podMount.MountType.String(),
@@ -2470,7 +2470,7 @@ const healthPassGrace = time.Second
 // other mounts nor gains another stuck syscall on every pass, and the wait
 // here is bounded by the probe timeout however many mounts are wedged.
 func (s *ScannerImpl) checkFilesystemHealth(ctx context.Context) error {
-	log := s.log.WithName("fs-health")
+	log := s.log.Named("fs-health")
 	log.Trace("Starting periodic filesystem health check")
 
 	// Get all current mount points
@@ -2511,12 +2511,12 @@ func (s *ScannerImpl) checkFilesystemHealth(ctx context.Context) error {
 
 // OnDRBDStatus implements MonitorListener.
 func (s *ScannerImpl) OnDRBDStatus(status DRBDStatusResult) {
-	log := s.log.WithValues("callback", "OnDRBDStatus")
+	log := s.log.With("callback", "OnDRBDStatus")
 	newStatus := make(map[string]DRBDResource, len(status))
 	for _, r := range status {
 		_, alreadyExists := newStatus[r.Name]
 		if alreadyExists {
-			log.Warning("drbd status resources with same name", "drbdStatus", status)
+			log.Warn("drbd status resources with same name", "drbdStatus", status)
 			continue
 		}
 		newStatus[r.Name] = r
@@ -2527,12 +2527,12 @@ func (s *ScannerImpl) OnDRBDStatus(status DRBDStatusResult) {
 
 // onDRBDResourceChanged handles DRBD resource changes.
 func (s *ScannerImpl) onDRBDResourceChanged(c cache.DRBDResourceChange) {
-	log := s.log.WithValues("callback", "onDRBDResourceChanged")
+	log := s.log.With("callback", "onDRBDResourceChanged")
 	if c.New != nil {
-		log = log.WithValues("new", c.New)
+		log = log.With("new", c.New)
 	}
 	if c.Old != nil {
-		log = log.WithValues("old", c.Old)
+		log = log.With("old", c.Old)
 	}
 	log.Trace("DRBD resource changed")
 	if s.currentCallback() != nil {

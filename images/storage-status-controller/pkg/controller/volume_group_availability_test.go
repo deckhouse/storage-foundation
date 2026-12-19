@@ -17,6 +17,8 @@ limitations under the License.
 package controller_test
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -31,7 +33,6 @@ import (
 	lvmv1alpha1 "github.com/deckhouse/sds-node-configurator/api/v1alpha1" // cspell:ignore lvmv
 	"github.com/deckhouse/storage-foundation/api/status/v1alpha1"
 	"github.com/deckhouse/storage-foundation/images/storage-status-common/interceptor"
-	"github.com/deckhouse/storage-foundation/images/storage-status-controller/internal/monitoring"
 	"github.com/deckhouse/storage-foundation/images/storage-status-controller/pkg/controller"
 )
 
@@ -104,9 +105,14 @@ var _ = Describe("VolumeGroupAvailabilityReconciler", func() {
 		cond := conditions.Get(&vga.Status, v1alpha1.VolumeGroupSpaceAvailableCondition)
 		Expect(cond.Reason).To(Equal(v1alpha1.ReadyReason))
 
-		m := monitoring.GetMetrics(testNodeName)
-		Expect(testutil.ToFloat64(m.VolumeGroupFreeBytes(testLVGName))).To(Equal(float64(50 * 1024 * 1024 * 1024)))
-		Expect(testutil.ToFloat64(m.VolumeGroupTotalBytes(testLVGName))).To(Equal(float64(100 * 1024 * 1024 * 1024)))
+		Expect(testutil.GatherAndCompare(ctrlmetrics.Registry, strings.NewReader(`
+# HELP storage_status_volume_group_free_bytes Free capacity of an LVM Volume Group, from sds-node-configurator's LVMVolumeGroup.Status.VGFree.
+# TYPE storage_status_volume_group_free_bytes gauge
+storage_status_volume_group_free_bytes{lvmVolumeGroup="`+testLVGName+`",node="`+testNodeName+`"} 53687091200
+# HELP storage_status_volume_group_total_bytes Total capacity of an LVM Volume Group, from sds-node-configurator's LVMVolumeGroup.Status.VGSize.
+# TYPE storage_status_volume_group_total_bytes gauge
+storage_status_volume_group_total_bytes{lvmVolumeGroup="`+testLVGName+`",node="`+testNodeName+`"} 107374182400
+`), "storage_status_volume_group_free_bytes", "storage_status_volume_group_total_bytes")).To(Succeed())
 	})
 
 	It("stays True with reason NearFull at or above the warning threshold", func(ctx SpecContext) {

@@ -27,10 +27,10 @@ import (
 
 	"github.com/deckhouse/sds-common-lib/fs"
 	"github.com/deckhouse/sds-common-lib/fs/fake"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/sds-replicated-volume/images/agent/pkg/drbdutils"
 	drbd "github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/drbd"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/mocks"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 // startScannerInBackground starts the scanner in a goroutine and returns a channel to receive the error
@@ -58,14 +58,14 @@ var _ = Describe("DRBD Scanner", func() {
 	var (
 		ctrl          *gomock.Controller
 		mockCommander *mocks.MockDRBDCommander
-		mockLogger    logger.Logger
+		mockLogger    sdslogger.Logger
 		fakeFS        fs.OS
 	)
 
 	BeforeEach(func() {
 		ctrl = gomock.NewController(GinkgoT())
 		mockCommander = mocks.NewMockDRBDCommander(ctrl)
-		mockLogger = logger.NewLoggerWrap(GinkgoLogr)
+		mockLogger = sdslogger.NewNop()
 
 		// Create fake filesystem with /proc/drbd for all tests
 		builder := fake.NewBuilder("/")

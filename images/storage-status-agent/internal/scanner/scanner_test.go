@@ -33,20 +33,20 @@ import (
 
 	"github.com/deckhouse/sds-common-lib/fs"
 	"github.com/deckhouse/sds-common-lib/fs/fake"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/sds-replicated-volume/images/agent/pkg/drbdutils"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/cache"
 	drbd "github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/drbd"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/mocks"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/scanner"
 	"github.com/deckhouse/storage-foundation/images/storage-status-common/config"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 var _ = Describe("Scanner", func() {
 	var (
 		ctrl        *gomock.Controller
 		mockMounts  *mocks.MockReader
-		log         logger.Logger
+		log         sdslogger.Logger
 		cfg         config.Config
 		scannerImpl *scanner.ScannerImpl
 	)
@@ -57,7 +57,7 @@ var _ = Describe("Scanner", func() {
 
 		ctrl = gomock.NewController(GinkgoT())
 		mockMounts = mocks.NewMockReader(ctrl)
-		log = logger.NewLoggerWrap(GinkgoLogr)
+		log = sdslogger.NewNop()
 		cfg = config.Config{
 			CmdDeadlineDuration: 30 * time.Second,
 			ThrottleInterval:    1 * time.Second,

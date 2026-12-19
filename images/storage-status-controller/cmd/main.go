@@ -37,10 +37,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	"github.com/deckhouse/sds-common-lib/fs/real"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	lvmv1alpha1 "github.com/deckhouse/sds-node-configurator/api/v1alpha1" // cspell:ignore lvmv
 	dev1alpha1 "github.com/deckhouse/storage-foundation/api/status/v1alpha1"
 	"github.com/deckhouse/storage-foundation/images/storage-status-common/config"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 	"github.com/deckhouse/storage-foundation/images/storage-status-common/optionalkind"
 	"github.com/deckhouse/storage-foundation/images/storage-status-controller/pkg/controller"
 	"github.com/deckhouse/storage-foundation/images/storage-status-controller/pkg/deckhouse"
@@ -71,7 +71,7 @@ func main() {
 	}
 
 	// Create logger
-	log, err := logger.NewLogger(cfg.LogLevel)
+	log, err := sdslogger.NewLogger(cfg.LogLevel)
 	if err != nil {
 		stdlog.Fatal("unable to create logger " + err.Error())
 	}
@@ -100,7 +100,7 @@ func main() {
 
 	kConfig, err := cconfig.GetConfig()
 	if err != nil {
-		log.Error(err, "unable to get config")
+		log.Error("unable to get config", sdslogger.Err(err))
 		os.Exit(1)
 	}
 	// log.Info("[main] kubernetes config has been successfully created.")
@@ -113,7 +113,7 @@ func main() {
 	for _, f := range resourcesSchemeFuncs {
 		err := f(scheme)
 		if err != nil {
-			log.Error(err, "could not register schema")
+			log.Error("could not register schema", sdslogger.Err(err))
 			os.Exit(1)
 		}
 	}
@@ -136,18 +136,18 @@ func main() {
 
 	mgr, err := manager.New(kConfig, managerOpts)
 	if err != nil {
-		log.Error(err, "could not create a manager")
+		log.Error("could not create a manager", sdslogger.Err(err))
 		os.Exit(1)
 	}
 
 	// Add health check endpoints
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
-		log.Error(err, "unable to set up health check")
+		log.Error("unable to set up health check", sdslogger.Err(err))
 		os.Exit(1)
 	}
 
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
-		log.Error(err, "unable to set up ready check")
+		log.Error("unable to set up ready check", sdslogger.Err(err))
 		os.Exit(1)
 	}
 
@@ -159,31 +159,31 @@ func main() {
 		ProbePVCPendingTimeout: cfg.ProbePVCPendingTimeout,
 	})
 	if err != nil {
-		log.Error(err, "could not add the active StorageClass checks to the manager")
+		log.Error("could not add the active StorageClass checks to the manager", sdslogger.Err(err))
 		os.Exit(1)
 	}
 
 	err = controller.AddVolumeAttachmentAvailabilityReconcilerToManager(mgr)
 	if err != nil {
-		log.Error(err, "could not add VolumeAttachmentAvailability reconciler to the manager")
+		log.Error("could not add VolumeAttachmentAvailability reconciler to the manager", sdslogger.Err(err))
 		os.Exit(1)
 	}
 
 	err = controller.AddStorageModuleAvailabilityReconcilerToManager(mgr, cfg.ComponentPollInterval)
 	if err != nil {
-		log.Error(err, "could not add StorageModuleAvailability reconciler to the manager")
+		log.Error("could not add StorageModuleAvailability reconciler to the manager", sdslogger.Err(err))
 		os.Exit(1)
 	}
 
 	err = addOptionalKindReconcilers(mgr, log, cfg)
 	if err != nil {
-		log.Error(err, "could not add the reconcilers of sds-node-configurator kinds to the manager")
+		log.Error("could not add the reconcilers of sds-node-configurator kinds to the manager", sdslogger.Err(err))
 		os.Exit(1)
 	}
 
 	err = controller.AddLegacyFinalizerCleanupToManager(mgr)
 	if err != nil {
-		log.Error(err, "could not add legacy finalizer cleanup to the manager")
+		log.Error("could not add legacy finalizer cleanup to the manager", sdslogger.Err(err))
 		os.Exit(1)
 	}
 
@@ -192,7 +192,7 @@ func main() {
 			log.Info("exiting to restart with the newly served API kinds")
 			os.Exit(0)
 		}
-		log.Error(err, "could not start manager")
+		log.Error("could not start manager", sdslogger.Err(err))
 		os.Exit(1)
 	}
 }
@@ -201,7 +201,7 @@ func main() {
 // sds-node-configurator, which is often not enabled. A reconciler whose kind
 // is not served is left out, since its watch would never sync and would
 // stop the manager; a watcher restarts the process once the kind appears.
-func addOptionalKindReconcilers(mgr manager.Manager, log logger.Logger, cfg *config.Config) error {
+func addOptionalKindReconcilers(mgr manager.Manager, log sdslogger.Logger, cfg *config.Config) error {
 	absent, err := optionalkind.AddServed(mgr.GetRESTMapper(), log.GetLogger(),
 		optionalkind.Controller{
 			Kind: lvmv1alpha1.SchemeGroupVersion.WithKind("LVMVolumeGroup"),

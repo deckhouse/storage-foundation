@@ -19,70 +19,52 @@ package monitoring
 import (
 	"sync"
 
-	"github.com/prometheus/client_golang/prometheus"
-	"sigs.k8s.io/controller-runtime/pkg/metrics"
+	"github.com/deckhouse/deckhouse/pkg/metrics-storage/options"
+
+	commonmonitoring "github.com/deckhouse/sds-common-lib/monitoring"
 )
 
-const namespace = "storage_status"
-
-var (
-	// Volume Group space metrics mirror the same LVMVolumeGroup.Status
-	// fields VolumeGroupSpaceAvailableCondition is derived from -- this
-	// controller never runs vgs/lvs itself, it only reads what
-	// sds-node-configurator's own agent already collected.
-	volumeGroupFreeBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Namespace: namespace,
-		Name:      "volume_group_free_bytes",
-		Help:      "Free capacity of an LVM Volume Group, from sds-node-configurator's LVMVolumeGroup.Status.VGFree.",
-	}, []string{"node", "lvmVolumeGroup"})
-
-	volumeGroupTotalBytes = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Namespace: namespace,
-		Name:      "volume_group_total_bytes",
-		Help:      "Total capacity of an LVM Volume Group, from sds-node-configurator's LVMVolumeGroup.Status.VGSize.",
-	}, []string{"node", "lvmVolumeGroup"})
+const (
+	volumeGroupFreeBytes  = "storage_status_volume_group_free_bytes"
+	volumeGroupTotalBytes = "storage_status_volume_group_total_bytes"
 )
 
-func init() {
-	metrics.Registry.MustRegister(volumeGroupFreeBytes)
-	metrics.Registry.MustRegister(volumeGroupTotalBytes)
-}
-
-// volumeGroupNodes remembers the node label under which the capacity series of
-// each LVMVolumeGroup were published, so a series is deleted when the group is
-// removed or its node label changes. Guarded by volumeGroupNodesMu.
 var (
+	storage = commonmonitoring.NewStorage()
+	groups  = storage.Grouped()
+
+	// Track the node label so that only a node change expires a group's previous series.
 	volumeGroupNodesMu sync.Mutex
 	volumeGroupNodes   = map[string]string{}
 )
 
-type Metrics struct {
-	node string
+func init() {
+	labels := []string{"node", "lvmVolumeGroup"}
+	_, err := storage.RegisterGauge(volumeGroupFreeBytes, labels,
+		options.WithHelp("Free capacity of an LVM Volume Group, from sds-node-configurator's LVMVolumeGroup.Status.VGFree."))
+	if err != nil {
+		panic(err)
+	}
+	_, err = storage.RegisterGauge(volumeGroupTotalBytes, labels,
+		options.WithHelp("Total capacity of an LVM Volume Group, from sds-node-configurator's LVMVolumeGroup.Status.VGSize."))
+	if err != nil {
+		panic(err)
+	}
+	if err := commonmonitoring.AttachToControllerRuntime(storage); err != nil {
+		panic(err)
+	}
 }
 
-// GetMetrics creates a new Metrics instance for the specified node.
-func GetMetrics(nodeName string) Metrics {
-	return Metrics{node: nodeName}
-}
-
-// VolumeGroupFreeBytes returns a Prometheus gauge for a Volume Group's free capacity.
-func (m Metrics) VolumeGroupFreeBytes(lvmVolumeGroup string) prometheus.Gauge {
-	return volumeGroupFreeBytes.WithLabelValues(m.node, lvmVolumeGroup)
-}
-
-// VolumeGroupTotalBytes returns a Prometheus gauge for a Volume Group's total capacity.
-func (m Metrics) VolumeGroupTotalBytes(lvmVolumeGroup string) prometheus.Gauge {
-	return volumeGroupTotalBytes.WithLabelValues(m.node, lvmVolumeGroup)
-}
-
-// PublishVolumeGroupSeries records the node label now used for the Volume Group
-// and deletes the series published under a previous node label.
-func PublishVolumeGroupSeries(node, lvmVolumeGroup string) {
+// PublishVolumeGroupSeries exports the capacity reported by the LVMVolumeGroup status.
+func PublishVolumeGroupSeries(node, lvmVolumeGroup string, freeBytes, totalBytes float64) {
 	volumeGroupNodesMu.Lock()
 	defer volumeGroupNodesMu.Unlock()
 	if old, ok := volumeGroupNodes[lvmVolumeGroup]; ok && old != node {
-		deleteVolumeGroupSeries(old, lvmVolumeGroup)
+		groups.ExpireGroupMetrics(lvmVolumeGroup)
 	}
+	labels := map[string]string{"node": node, "lvmVolumeGroup": lvmVolumeGroup}
+	groups.GaugeSet(lvmVolumeGroup, volumeGroupFreeBytes, freeBytes, labels)
+	groups.GaugeSet(lvmVolumeGroup, volumeGroupTotalBytes, totalBytes, labels)
 	volumeGroupNodes[lvmVolumeGroup] = node
 }
 
@@ -92,13 +74,6 @@ func PublishVolumeGroupSeries(node, lvmVolumeGroup string) {
 func DropVolumeGroupSeries(lvmVolumeGroup string) {
 	volumeGroupNodesMu.Lock()
 	defer volumeGroupNodesMu.Unlock()
-	if old, ok := volumeGroupNodes[lvmVolumeGroup]; ok {
-		deleteVolumeGroupSeries(old, lvmVolumeGroup)
-		delete(volumeGroupNodes, lvmVolumeGroup)
-	}
-}
-
-func deleteVolumeGroupSeries(node, lvmVolumeGroup string) {
-	volumeGroupFreeBytes.DeleteLabelValues(node, lvmVolumeGroup)
-	volumeGroupTotalBytes.DeleteLabelValues(node, lvmVolumeGroup)
+	groups.ExpireGroupMetrics(lvmVolumeGroup)
+	delete(volumeGroupNodes, lvmVolumeGroup)
 }

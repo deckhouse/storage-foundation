@@ -153,10 +153,8 @@ func (r *volumeGroupAvailabilityReconciler) reconcileObject(ctx context.Context,
 		}
 	}
 
-	monitoring.PublishVolumeGroupSeries(lvg.Spec.Local.NodeName, request.Name)
-	m := monitoring.GetMetrics(lvg.Spec.Local.NodeName)
-	m.VolumeGroupFreeBytes(request.Name).Set(float64(lvg.Status.VGFree.Value()))
-	m.VolumeGroupTotalBytes(request.Name).Set(float64(lvg.Status.VGSize.Value()))
+	monitoring.PublishVolumeGroupSeries(lvg.Spec.Local.NodeName, request.Name,
+		float64(lvg.Status.VGFree.Value()), float64(lvg.Status.VGSize.Value()))
 
 	condition := r.buildSpaceCondition(&lvg)
 	if conditions.SetConditionIfChanged(&vga.Status, condition) {

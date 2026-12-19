@@ -33,8 +33,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/cache"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 // cspell:ignore Mult PNFS Xprt dtsize namlen nfsv pseudoflavor wtmult xids
@@ -122,7 +122,7 @@ func parseFileMode(mode uint32) string {
 // It generates a random test file name to avoid conflicts and attempts to create and remove the file.
 // Returns true if the mount point is writable, false otherwise.
 // System mounts like /proc, /sys, /dev, and / are skipped and assumed to be writable.
-func TestMountWritableFile(mountPoint string, logger logger.Logger) bool {
+func TestMountWritableFile(mountPoint string, logger sdslogger.Logger) bool {
 	// Skip testing for system mounts that we shouldn't write to
 	if strings.HasPrefix(mountPoint, "/proc/") ||
 		strings.HasPrefix(mountPoint, "/sys/") ||
@@ -177,7 +177,7 @@ func TestMountWritableFile(mountPoint string, logger logger.Logger) bool {
 // statfs(2) on a hung network or FUSE mount can block indefinitely and
 // cannot be cancelled, so the call is made synchronously: the caller decides
 // how long to wait for it and how many such calls may be in flight.
-func ReadMountSpace(mountPoint string, logger logger.Logger) (cache.MountSpace, error) {
+func ReadMountSpace(mountPoint string, logger sdslogger.Logger) (cache.MountSpace, error) {
 	var buf unix.Statfs_t
 	if err := unix.Statfs(mountPoint, &buf); err != nil {
 		logger.Trace("statfs failed", "mountPoint", mountPoint, "error", err)
@@ -206,8 +206,8 @@ func mountSpaceFromStatfs(statfs *unix.Statfs_t) cache.MountSpace {
 // It checks filesystem health by examining mount point accessibility, permissions, and filesystem-specific health indicators.
 // Returns true if the filesystem is healthy, false otherwise along with a reason for the failure.
 // System mounts are skipped and assumed to be healthy.
-func DiagnoseFilesystemHealth(mountPoint, device, fsType string, logger logger.Logger) (healthy bool, reason string) {
-	logger = logger.WithValues(
+func DiagnoseFilesystemHealth(mountPoint, device, fsType string, logger sdslogger.Logger) (healthy bool, reason string) {
+	logger = logger.With(
 		"mountPoint", mountPoint,
 		"device", device,
 		"fsType", fsType)
@@ -276,7 +276,7 @@ func DiagnoseFilesystemHealth(mountPoint, device, fsType string, logger logger.L
 	if fsType == "ext2" || fsType == "ext3" || fsType == "ext4" {
 		hasErrors, reason, err := checkExtFilesystemErrors(device, fsType, logger)
 		if err != nil {
-			logger.Error(err, "failed to check ext filesystem errors", "fsType", fsType)
+			logger.Error("failed to check ext filesystem errors", sdslogger.Err(err), "fsType", fsType)
 		} else if hasErrors {
 			return false, reason
 		}
@@ -291,7 +291,7 @@ func DiagnoseFilesystemHealth(mountPoint, device, fsType string, logger logger.L
 	if fsType == "xfs" {
 		hasErrors, reason, err := CheckXfsFilesystemErrors(device, logger)
 		if err != nil {
-			logger.Error(err, "failed to check xfs filesystem errors", "fsType", fsType)
+			logger.Error("failed to check xfs filesystem errors", sdslogger.Err(err), "fsType", fsType)
 		} else if hasErrors {
 			return false, reason
 		}
@@ -302,7 +302,7 @@ func DiagnoseFilesystemHealth(mountPoint, device, fsType string, logger logger.L
 }
 
 // checkExtFilesystemHealth checks for ext* filesystem specific issues using only syscalls
-func checkExtFilesystemHealth(mountPoint string, logger logger.Logger) (bool, string) {
+func checkExtFilesystemHealth(mountPoint string, logger sdslogger.Logger) (bool, string) {
 	logger.Trace("Checking ext* filesystem health", "mountPoint", mountPoint)
 
 	// For distroless containers, we can't use dumpe2fs, so we'll use alternative methods:
@@ -349,7 +349,7 @@ func checkExtFilesystemHealth(mountPoint string, logger logger.Logger) (bool, st
 // Returns a MountStatus indicating whether the mount is working correctly along with a reason.
 // System mounts are skipped and assumed to be OK.
 // diskStats parameter can be nil if disk stats are not available.
-func TestMountStatus(podMount *cache.MountPoint, diskStats map[string]*cache.DiskStatsCache, filesystemStats map[string]*cache.FilesystemStats, logger logger.Logger) (cache.MountStatus, error) {
+func TestMountStatus(podMount *cache.MountPoint, diskStats map[string]*cache.DiskStatsCache, filesystemStats map[string]*cache.FilesystemStats, logger sdslogger.Logger) (cache.MountStatus, error) {
 	// Skip testing for system mounts that we shouldn't write to
 	if strings.HasPrefix(podMount.MountPoint, "/proc/") ||
 		strings.HasPrefix(podMount.MountPoint, "/sys/") ||
@@ -394,7 +394,7 @@ func TestMountStatus(podMount *cache.MountPoint, diskStats map[string]*cache.Dis
 }
 
 // checkExtFilesystemErrors checks for errors in ext2/ext3/ext4 filesystems
-func checkExtFilesystemErrors(device string, fsType string, logger logger.Logger) (hasErrors bool, reason string, err error) {
+func checkExtFilesystemErrors(device string, fsType string, logger sdslogger.Logger) (hasErrors bool, reason string, err error) {
 	// Force filesystem sync first
 	file, err := os.OpenFile(device, os.O_RDONLY|unix.O_DIRECT, 0)
 	if err != nil {
@@ -500,7 +500,7 @@ var (
 // NVMe one. Surfacing the numbers in the condition message lets an operator
 // judge a specific device against its own history instead of a fixed
 // threshold guessed here.
-func journalCommitStats(device string, logger logger.Logger) (summary string, ok bool) {
+func journalCommitStats(device string, logger sdslogger.Logger) (summary string, ok bool) {
 	base := filepath.Base(device)
 	matches, err := filepath.Glob(fmt.Sprintf("/proc/fs/jbd2/%s-*/info", base))
 	if err != nil || len(matches) == 0 {
@@ -541,7 +541,7 @@ func parseJournalCommitStats(data []byte) (transactionCount, commitTime string, 
 }
 
 // CheckXfsFilesystemErrors checks for errors in XFS filesystems
-func CheckXfsFilesystemErrors(device string, logger logger.Logger) (hasErrors bool, reason string, err error) {
+func CheckXfsFilesystemErrors(device string, logger sdslogger.Logger) (hasErrors bool, reason string, err error) {
 	file, err := os.OpenFile(device, os.O_RDONLY|unix.O_DIRECT, 0)
 	if err != nil {
 		return false, "", fmt.Errorf("opening device: %w", err)
@@ -739,7 +739,7 @@ func parseStatfsFlags(flags int64) []string {
 }
 
 // checkHealthFromStats checks for I/O errors using cached disk stats or filesystem stats
-func checkHealthFromStats(mountPoint, device string, diskStats map[string]*cache.DiskStatsCache, filesystemStats map[string]*cache.FilesystemStats, logger logger.Logger) (healthy bool, reason string) {
+func checkHealthFromStats(mountPoint, device string, diskStats map[string]*cache.DiskStatsCache, filesystemStats map[string]*cache.FilesystemStats, logger sdslogger.Logger) (healthy bool, reason string) {
 	logger.Trace("Checking health for device", "device", device, "mountPoint", mountPoint)
 
 	// First try disk stats for block devices

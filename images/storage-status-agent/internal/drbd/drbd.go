@@ -23,8 +23,8 @@ import (
 	"strings"
 
 	"github.com/deckhouse/sds-common-lib/fs"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/sds-replicated-volume/images/agent/pkg/drbdutils"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 // Event represents a change event for a DRBD resource
@@ -52,7 +52,7 @@ func (d *drbdCommanderImpl) ExecuteEvents2(ctx context.Context, err *error) iter
 }
 
 type Scanner struct {
-	Log        logger.Logger
+	Log        sdslogger.Logger
 	Events     chan Event
 	Available  bool
 	Commander  DRBDCommander
@@ -61,7 +61,7 @@ type Scanner struct {
 
 // CheckDRBDAvailability checks if DRBD kernel module is available and accessible (exported for testing)
 func (s *Scanner) CheckDRBDAvailability() error {
-	log := s.Log.WithValues("component", "DRBDAvailabilityCheck")
+	log := s.Log.With("component", "DRBDAvailabilityCheck")
 
 	// First check if /proc/drbd exists (indicates DRBD kernel module is loaded)
 	if _, err := s.FileSystem.Stat("/proc/drbd"); err != nil {
@@ -75,7 +75,7 @@ func (s *Scanner) CheckDRBDAvailability() error {
 
 // NewScanner creates a new DRBD scanner instance if DRBD is available.
 // It returns the scanner (nil if DRBD not available), the events channel (nil if not available), and whether DRBD is available.
-func NewScanner(log logger.Logger, fileSystem fs.OS) (*Scanner, chan Event) {
+func NewScanner(log sdslogger.Logger, fileSystem fs.OS) (*Scanner, chan Event) {
 	// Use the drbdsetup command with full path
 	drbdutils.DRBDSetupCommand = "/drbd-utils/sbin/drbdsetup"
 
@@ -105,7 +105,7 @@ func NewScanner(log logger.Logger, fileSystem fs.OS) (*Scanner, chan Event) {
 // It processes DRBD events from the system and sends them to the events channel.
 // The scanner runs until the context is cancelled.
 func (s *Scanner) Start(ctx context.Context) error {
-	log := s.Log.WithValues("component", "DRBDScanner")
+	log := s.Log.With("component", "DRBDScanner")
 	log.Info("starting DRBD scanner")
 
 	// Close the events channel to signal no more events
@@ -113,7 +113,7 @@ func (s *Scanner) Start(ctx context.Context) error {
 
 	// Check if DRBD kernel module is available
 	if err := s.CheckDRBDAvailability(); err != nil {
-		log.Warning("DRBD kernel module not available, DRBD monitoring disabled", "error", err)
+		log.Warn("DRBD kernel module not available, DRBD monitoring disabled", "error", err)
 		// Return nil to allow the controller to continue without DRBD monitoring
 		return nil
 	}
@@ -139,7 +139,7 @@ func (s *Scanner) Start(ctx context.Context) error {
 	log.Info("finished processing DRBD events", "totalEvents", eventCount)
 
 	if err != nil {
-		log.Error(err, "run events2")
+		log.Error("run events2", sdslogger.Err(err))
 		return fmt.Errorf("run events2: %w", err)
 	}
 
@@ -152,7 +152,7 @@ func (s *Scanner) processEvents(
 	allEvents iter.Seq[drbdutils.Events2Result],
 ) iter.Seq[updatedResourceName] {
 	return func(yield func(updatedResourceName) bool) {
-		log := s.Log.WithValues("component", "DRBDEventProcessor")
+		log := s.Log.With("component", "DRBDEventProcessor")
 		var online bool
 		eventCount := 0
 		processedCount := 0
@@ -167,7 +167,7 @@ func (s *Scanner) processEvents(
 				typedEvent = tev
 				log.Trace("received DRBD event", "event", tev, "eventCount", eventCount)
 			case *drbdutils.UnparsedEvent:
-				log.Warning(
+				log.Warn(
 					"unparsed event",
 					"err", tev.Err,
 					"line", tev.RawEventLine,
@@ -176,8 +176,8 @@ func (s *Scanner) processEvents(
 				continue
 			default:
 				log.Error(
-					fmt.Errorf("unexpected event type: %v", tev),
 					"unexpected event type",
+					sdslogger.Err(fmt.Errorf("unexpected event type: %v", tev)),
 					"eventCount", eventCount,
 				)
 				continue

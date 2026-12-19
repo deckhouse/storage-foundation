@@ -21,8 +21,8 @@ import (
 	. "github.com/onsi/gomega"
 	"golang.org/x/sys/unix"
 
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/cache"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 var _ = Describe("parseJournalCommitStats", func() {
@@ -92,7 +92,7 @@ var _ = Describe("ReadMountSpace", func() {
 	})
 
 	It("reads a real directory and reports a missing one as an error", func() {
-		log := logger.NewLoggerWrap(GinkgoLogr)
+		log := sdslogger.NewNop()
 		space, err := ReadMountSpace(GinkgoT().TempDir(), log)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(space.TotalBytes).To(BeNumerically(">", 0))

@@ -22,15 +22,15 @@ import (
 	. "github.com/onsi/gomega/gstruct"
 
 	"github.com/deckhouse/sds-common-lib/fs/fake"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/fsstats"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 var _ = Describe("ParseMountstats", func() {
-	var mockLogger logger.Logger
+	var mockLogger sdslogger.Logger
 
 	BeforeEach(func() {
-		mockLogger = logger.NewLoggerWrap(GinkgoLogr)
+		mockLogger = sdslogger.NewNop()
 	})
 
 	// cspell:ignore CLIENTID DELEGRETURN GETACL GETATTR GETDEVICEINFO GETDEVICELIST GETXATTR LAYOUTCOMMIT LAYOUTERROR LAYOUTGET LAYOUTRETURN LAYOUTSTATS LISTXATTRS LOCKOWNER LOCKT LOCKU LOOKUPP Mult NOATTR PNFS REMOVEXATTR SECINFO SETACL SETATTR SETCLIENTID SETXATTR STATEID acdirmax acdirmin acregmax acregmin clientaddr dtsize namlen nfsv pseudoflavor statvers timeo wsize wtmult

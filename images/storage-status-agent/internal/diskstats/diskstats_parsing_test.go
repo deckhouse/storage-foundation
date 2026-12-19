@@ -26,13 +26,13 @@ import (
 
 	"github.com/deckhouse/sds-common-lib/fs"
 	"github.com/deckhouse/sds-common-lib/fs/fake"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/diskstats"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 var _ = Describe("ParseDiskStats", func() {
 	var (
-		mockLogger logger.Logger
+		mockLogger sdslogger.Logger
 	)
 
 	const (
@@ -41,7 +41,7 @@ var _ = Describe("ParseDiskStats", func() {
 	)
 
 	BeforeEach(func() {
-		mockLogger = logger.NewLoggerWrap(GinkgoLogr)
+		mockLogger = sdslogger.NewNop()
 	})
 
 	When("parsing /proc/diskstats", func() {

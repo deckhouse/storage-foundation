@@ -118,7 +118,7 @@ spec:
           env:
             - name: HEALTH_PROBE_BIND_ADDRESS
               value: 0.0.0.0:4239
-            - name: METRICS_PORT
+            - name: METRICS_BIND_ADDRESS
               value: 0.0.0.0:4216
             - name: NODE_NAME
               valueFrom:

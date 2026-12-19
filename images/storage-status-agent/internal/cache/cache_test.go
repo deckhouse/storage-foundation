@@ -27,10 +27,10 @@ import (
 	"github.com/pilebones/go-udev/netlink"
 	"go.uber.org/mock/gomock"
 
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/sds-replicated-volume/images/agent/pkg/drbdutils"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/cache"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/mocks"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 // TODO: Figure out why they are not failed when we totally change the callback interface. Don't forget to remove mock_callbacks.go
@@ -973,7 +973,7 @@ var _ = Describe("Cache", func() {
 	When("testing print cache", func() {
 		When("printing empty cache", func() {
 			It("should not panic", func() {
-				log := logger.NewLoggerWrap(GinkgoLogr)
+				log := sdslogger.NewNop()
 
 				Expect(func() { c.PrintTheCache(log) }).NotTo(Panic())
 			})
@@ -998,7 +998,7 @@ var _ = Describe("Cache", func() {
 			})
 
 			It("should not panic and complete successfully", func() {
-				log := logger.NewLoggerWrap(GinkgoLogr)
+				log := sdslogger.NewNop()
 
 				Expect(func() { c.PrintTheCache(log) }).NotTo(Panic())
 			})

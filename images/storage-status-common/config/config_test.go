@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/deckhouse/sds-common-lib/fs/fake"
+	"github.com/deckhouse/sds-common-lib/monitoring"
 	"github.com/deckhouse/storage-foundation/images/storage-status-common/config"
 )
 
@@ -44,6 +45,33 @@ func TestControllerNamespace(t *testing.T) {
 		if assert.NoError(t, err) {
 			assert.Equal(t, tc.want, cfg.ControllerNamespace)
 		}
+	}
+}
+
+func TestMetricsBindAddress(t *testing.T) {
+	t.Setenv(config.NodeName, "test-node")
+	t.Setenv(config.MachineID, "test-id")
+	fakeFS, err := fake.NewBuilder("/").Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, address, legacyAddress, want string
+	}{
+		{name: "default", want: ":4202"},
+		{name: "legacy", legacyAddress: "127.0.0.1:4216", want: "127.0.0.1:4216"},
+		{name: "standard", address: "0.0.0.0:4216", want: "0.0.0.0:4216"},
+		{name: "standard takes precedence", address: "127.0.0.1:4216", legacyAddress: "0.0.0.0:4216", want: "127.0.0.1:4216"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(monitoring.EnvMetricsBindAddress, tc.address)
+			t.Setenv(config.MetricsPort, tc.legacyAddress)
+			cfg, err := config.NewConfig(fakeFS)
+			if assert.NoError(t, err) {
+				assert.Equal(t, tc.want, cfg.MetricsPort)
+			}
+		})
 	}
 }
 

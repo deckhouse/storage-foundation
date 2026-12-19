@@ -25,17 +25,17 @@ import (
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	"github.com/deckhouse/sds-common-lib/fs/fake"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/cache"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/monitoring"
 	"github.com/deckhouse/storage-foundation/images/storage-status-common/config"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 var _ = Describe("disk and NFS RPC metrics", func() {
 	var s *ScannerImpl
 
 	BeforeEach(func() {
-		log := logger.NewLoggerWrap(GinkgoLogr)
+		log := sdslogger.NewNop()
 		s = NewScannerImpl(nil, log, config.Config{NodeName: "test-node"}, nil)
 	})
 
@@ -115,10 +115,10 @@ var _ = Describe("disk and NFS RPC metrics", func() {
 })
 
 var _ = Describe("recordPodIOMetrics", func() {
-	var log logger.Logger
+	var log sdslogger.Logger
 
 	BeforeEach(func() {
-		log = logger.NewLoggerWrap(GinkgoLogr)
+		log = sdslogger.NewNop()
 	})
 
 	It("republishes a pod's cgroup I/O as gauges, once per unique pod even with multiple mounts", func() {
@@ -184,10 +184,10 @@ func seriesCount(family, label, value string) int {
 }
 
 var _ = Describe("stale metric series removal", func() {
-	var log logger.Logger
+	var log sdslogger.Logger
 
 	BeforeEach(func() {
-		log = logger.NewLoggerWrap(GinkgoLogr)
+		log = sdslogger.NewNop()
 	})
 
 	It("drops pod I/O series of pods that disappeared between passes", func() {

@@ -21,16 +21,16 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/types"
 
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/cache"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/fshealth"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 var _ = Describe("Filesystem health functions", func() {
-	var mockLogger logger.Logger
+	var mockLogger sdslogger.Logger
 
 	BeforeEach(func() {
-		mockLogger = logger.NewLoggerWrap(GinkgoLogr)
+		mockLogger = sdslogger.NewNop()
 	})
 
 	When("testing TestMountStatus", func() {

@@ -27,7 +27,7 @@ import (
 	"time"
 
 	"github.com/deckhouse/sds-common-lib/fs"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 )
 
 // cspell:ignore Mult PNFS Xprt dtsize namlen nfsv pseudoflavor wtmult xids
@@ -68,7 +68,7 @@ type KernelMessage struct {
 // The channel is closed when the context is cancelled or an error occurs.
 // In production: pass real.GetOS()
 // In tests: pass fakeFS
-func StartKernelMessageStream(ctx context.Context, logger logger.Logger, fsys fs.OS) <-chan KernelMessage {
+func StartKernelMessageStream(ctx context.Context, logger sdslogger.Logger, fsys fs.OS) <-chan KernelMessage {
 	messageChan := make(chan KernelMessage, 1)
 
 	go func() {

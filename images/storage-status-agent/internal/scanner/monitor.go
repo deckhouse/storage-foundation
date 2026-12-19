@@ -29,16 +29,16 @@ import (
 	"github.com/pilebones/go-udev/netlink"
 
 	"github.com/deckhouse/sds-common-lib/fs"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/sds-replicated-volume/images/agent/pkg/drbdutils"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/drbd"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/kmsg"
 	"github.com/deckhouse/storage-foundation/images/storage-status-common/config"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 // Monitor implements the Monitor interface
 type Monitor struct {
-	log            logger.Logger
+	log            sdslogger.Logger
 	cfg            *config.Config
 	listener       MonitorListener
 	drbdEventsChan <-chan drbd.Event
@@ -46,9 +46,9 @@ type Monitor struct {
 }
 
 // NewMonitor creates a new monitor instance
-func NewMonitor(log logger.Logger, cfg *config.Config, listener MonitorListener, drbdEventsChan <-chan drbd.Event, fileSystem fs.OS) *Monitor {
+func NewMonitor(log sdslogger.Logger, cfg *config.Config, listener MonitorListener, drbdEventsChan <-chan drbd.Event, fileSystem fs.OS) *Monitor {
 	return &Monitor{
-		log:            log.WithName("monitor"),
+		log:            log.Named("monitor"),
 		listener:       listener,
 		cfg:            cfg,
 		drbdEventsChan: drbdEventsChan,
@@ -66,13 +66,13 @@ func (m *Monitor) Start(ctx context.Context) error {
 
 	udevMonitorConnection := new(netlink.UEventConn)
 	if err := udevMonitorConnection.Connect(netlink.UdevEvent); err != nil {
-		log.Error(err, "Failed to connect to Netlink")
+		log.Error("Failed to connect to Netlink", sdslogger.Err(err))
 		return err
 	}
 	defer func() {
 		err := udevMonitorConnection.Close()
 		if err != nil {
-			log.Error(err, "Closing udev monitor connection")
+			log.Error("Closing udev monitor connection", sdslogger.Err(err))
 		}
 	}()
 
@@ -166,7 +166,7 @@ func (m *Monitor) Start(ctx context.Context) error {
 				select {
 				case err := <-udevCrawlerErrors:
 					if !errors.Is(err, ctx.Err()) {
-						log.Error(err, "Crawler error received while exiting")
+						log.Error("Crawler error received while exiting", sdslogger.Err(err))
 					}
 				case _, opened := <-udevCrawlerQueue:
 					if !opened {
@@ -230,11 +230,11 @@ func (m *Monitor) Start(ctx context.Context) error {
 				udevMonitorQuit = nil
 
 				err := errors.New("EventChan has been closed when monitor udev event")
-				log.Error(err, "unable to read from the event channel")
+				log.Error("unable to read from the event channel", sdslogger.Err(err))
 				return err
 			}
 
-			log := log.WithValues("udevEvent", event)
+			log := log.With("udevEvent", event)
 			scanMountsTimer.Reset(udevRescanDelay)
 			subsystem := event.Env["SUBSYSTEM"]
 
@@ -269,7 +269,7 @@ func (m *Monitor) Start(ctx context.Context) error {
 			scanMountsTimer.Reset(udevRescanDelay)
 
 		case err := <-udevMonitorErrors:
-			log.Error(err, "udev monitor event error. Restarting")
+			log.Error("udev monitor event error. Restarting", sdslogger.Err(err))
 			return err
 
 		case device, opened := <-udevCrawlerQueue:
@@ -293,14 +293,14 @@ func (m *Monitor) Start(ctx context.Context) error {
 				// udevCrawlerQuit <- struct{}{}
 			}
 		case err := <-udevCrawlerErrors:
-			log.Error(err, "udev crawler event error. Restarting")
+			log.Error("udev crawler event error. Restarting", sdslogger.Err(err))
 			return err
 
 		case <-scanMountsTimer.C:
 			log.Info("events ran out. Start to fill the cache")
 			err := m.listener.ScanMounts(ctx)
 			if err != nil {
-				log.Error(err, "unable to fill the cache after all events passed. Retry")
+				log.Error("unable to fill the cache after all events passed. Retry", sdslogger.Err(err))
 			} else {
 				log.Info("successfully filled the cache after all events passed")
 			}
@@ -314,7 +314,7 @@ func (m *Monitor) Start(ctx context.Context) error {
 				log.Info("Kernel message received",
 					"device", kernelMsg.Device,
 					"message", kernelMsg.Message,
-					"time", kernelMsg.Time)
+					"kernel_time", kernelMsg.Time)
 
 				// A kernel message naming a device (I/O errors, filesystem
 				// errors, remount-ro, etc.) is exactly the kind of event that
@@ -326,7 +326,7 @@ func (m *Monitor) Start(ctx context.Context) error {
 			case kernelMsg.Relevant:
 				log.Info("Storage backend event received (no local device to correlate)",
 					"message", kernelMsg.Message,
-					"time", kernelMsg.Time)
+					"kernel_time", kernelMsg.Time)
 
 				// A Ceph OSD/MDS state change (e.g. "osd4 down") can't be
 				// tied to a specific mount point, but it means something on
@@ -348,7 +348,7 @@ func (m *Monitor) Start(ctx context.Context) error {
 			log.Info("DRBD status check timer fired")
 			// Process DRBD status change
 			if status, err := drbdutils.ExecuteStatus(ctx, ""); err != nil {
-				log.Error(err, "Failed to get DRBD status")
+				log.Error("Failed to get DRBD status", sdslogger.Err(err))
 			} else {
 				m.listener.OnDRBDStatus(status)
 			}

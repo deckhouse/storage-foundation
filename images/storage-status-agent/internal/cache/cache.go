@@ -29,10 +29,10 @@ import (
 
 	"github.com/pilebones/go-udev/netlink"
 
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/sds-replicated-volume/images/agent/pkg/drbdutils"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/drbd"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/udev"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 var ErrNotFound = errors.New("not found")
@@ -404,7 +404,7 @@ func (c *Cache) GetMountPoint(path string) *MountPoint {
 
 // PrintTheCache prints the current cache contents to the logger for debugging purposes.
 // It outputs mount points in JSON format and any error messages from device operations.
-func (c *Cache) PrintTheCache(log logger.Logger) {
+func (c *Cache) PrintTheCache(log sdslogger.Logger) {
 	c.m.RLock()
 	defer c.m.RUnlock()
 

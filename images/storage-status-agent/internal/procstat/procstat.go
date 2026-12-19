@@ -28,7 +28,7 @@ import (
 	"strings"
 
 	"github.com/deckhouse/sds-common-lib/fs"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 )
 
 // blockedState is the /proc/[pid]/stat state character for a process in
@@ -45,7 +45,7 @@ const blockedState = 'D'
 // (/proc/[pid]/fd), which is real additional cost left for later.
 // Read-only throughout: it only ever opens and reads /proc entries, never
 // writes to them or signals a process.
-func CountBlockedProcesses(fileSystem fs.OS, log logger.Logger) (int, error) {
+func CountBlockedProcesses(fileSystem fs.OS, log sdslogger.Logger) (int, error) {
 	entries, err := fileSystem.ReadDir("/proc")
 	if err != nil {
 		return 0, fmt.Errorf("reading /proc: %w", err)

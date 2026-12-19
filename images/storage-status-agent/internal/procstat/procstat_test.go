@@ -21,12 +21,12 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/deckhouse/sds-common-lib/fs/fake"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/procstat"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 var _ = Describe("CountBlockedProcesses", func() {
-	log := logger.NewLoggerWrap(GinkgoLogr)
+	log := sdslogger.NewNop()
 
 	It("counts only processes in D state", func() {
 		fakeFS, err := fake.NewBuilder("/").

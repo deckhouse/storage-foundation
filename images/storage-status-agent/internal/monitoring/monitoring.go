@@ -20,16 +20,23 @@ import (
 	"strings"
 	"time"
 
+	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
+	"github.com/deckhouse/deckhouse/pkg/metrics-storage/options"
 	"github.com/prometheus/client_golang/prometheus"
 	"k8s.io/utils/clock"
-	"sigs.k8s.io/controller-runtime/pkg/metrics"
+
+	commonmonitoring "github.com/deckhouse/sds-common-lib/monitoring"
 )
 
 const (
-	namespace = "storage_status"
+	namespace        = "storage_status"
+	blockedProcesses = namespace + "_blocked_processes"
 )
 
 var (
+	registry = prometheus.NewRegistry()
+	storage  = metricsstorage.NewMetricStorage(metricsstorage.WithRegistry(registry))
+
 	reconcilesCountTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: namespace,
 		Name:      "reconciles_count_total",
@@ -131,16 +138,6 @@ var (
 		Help:      "Total time spent writing, from /proc/diskstats.",
 	}, []string{"node", "device", "pv"})
 
-	// blockedProcesses is node-wide, not per-PV/device: attributing a
-	// specific blocked process to the volume it's stuck on would mean
-	// walking every process's open file descriptors, real additional
-	// cost left for a later iteration.
-	blockedProcesses = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Namespace: namespace,
-		Name:      "blocked_processes",
-		Help:      "Number of processes currently in uninterruptible sleep (D state), from /proc.",
-	}, []string{"node"})
-
 	diskIOTimeSecondsTotal = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Namespace: namespace,
 		Name:      "disk_io_time_seconds_total",
@@ -241,34 +238,27 @@ var (
 )
 
 func init() {
-	metrics.Registry.MustRegister(reconcilesCountTotal)
-	metrics.Registry.MustRegister(reconcileDuration)
-	metrics.Registry.MustRegister(utilsCommandsDuration)
-	metrics.Registry.MustRegister(apiMethodsDuration)
-	metrics.Registry.MustRegister(apiMethodsExecutionCount)
-	metrics.Registry.MustRegister(apiMethodsErrorsCount)
-	metrics.Registry.MustRegister(noOperationalResourcesCount)
-	metrics.Registry.MustRegister(diskReadsCompletedTotal)
-	metrics.Registry.MustRegister(diskWritesCompletedTotal)
-	metrics.Registry.MustRegister(diskSectorsReadTotal)
-	metrics.Registry.MustRegister(diskSectorsWrittenTotal)
-	metrics.Registry.MustRegister(diskReadTimeSecondsTotal)
-	metrics.Registry.MustRegister(diskWriteTimeSecondsTotal)
-	metrics.Registry.MustRegister(diskIOTimeSecondsTotal)
-	metrics.Registry.MustRegister(diskIOsInProgress)
-	metrics.Registry.MustRegister(nfsRPCRetransmissionsTotal)
-	metrics.Registry.MustRegister(nfsRPCClientTimeoutsTotal)
-	metrics.Registry.MustRegister(nfsRPCServerTimeoutsTotal)
-	metrics.Registry.MustRegister(nfsRPCRTTSecondsTotal)
-	metrics.Registry.MustRegister(blockedProcesses)
-	metrics.Registry.MustRegister(podIOReadBytesTotal)
-	metrics.Registry.MustRegister(podIOWriteBytesTotal)
-	metrics.Registry.MustRegister(podIOReadsTotal)
-	metrics.Registry.MustRegister(podIOWritesTotal)
-	metrics.Registry.MustRegister(volumeFreeBytes)
-	metrics.Registry.MustRegister(volumeTotalBytes)
-	metrics.Registry.MustRegister(volumeFreeInodes)
-	metrics.Registry.MustRegister(volumeTotalInodes)
+	// Keep quantiles and explicit deletion of individual label sets on the
+	// original collectors. Attach them alongside the shared storage in one scrape.
+	registry.MustRegister(
+		reconcilesCountTotal, reconcileDuration, utilsCommandsDuration,
+		apiMethodsDuration, apiMethodsExecutionCount, apiMethodsErrorsCount,
+		noOperationalResourcesCount, diskReadsCompletedTotal, diskWritesCompletedTotal,
+		diskSectorsReadTotal, diskSectorsWrittenTotal, diskReadTimeSecondsTotal,
+		diskWriteTimeSecondsTotal, diskIOTimeSecondsTotal, diskIOsInProgress,
+		nfsRPCRetransmissionsTotal, nfsRPCClientTimeoutsTotal, nfsRPCServerTimeoutsTotal,
+		nfsRPCRTTSecondsTotal, podIOReadBytesTotal, podIOWriteBytesTotal,
+		podIOReadsTotal, podIOWritesTotal, volumeFreeBytes, volumeTotalBytes,
+		volumeFreeInodes, volumeTotalInodes,
+	)
+	_, err := storage.RegisterGauge(blockedProcesses, []string{"node"},
+		options.WithHelp("Number of processes currently in uninterruptible sleep (D state), from /proc."))
+	if err != nil {
+		panic(err)
+	}
+	if err := commonmonitoring.AttachToControllerRuntime(storage); err != nil {
+		panic(err)
+	}
 }
 
 type Metrics struct {
@@ -395,10 +385,10 @@ func (m Metrics) NFSRPCRTTSecondsTotal(mountPoint, pv string) prometheus.Gauge {
 	return nfsRPCRTTSecondsTotal.WithLabelValues(m.node, mountPoint, pv)
 }
 
-// BlockedProcesses returns a Prometheus gauge for the node-wide count of
+// SetBlockedProcesses records the node-wide count of
 // processes currently in uninterruptible sleep (D state).
-func (m Metrics) BlockedProcesses() prometheus.Gauge {
-	return blockedProcesses.WithLabelValues(m.node)
+func (m Metrics) SetBlockedProcesses(count int) {
+	storage.GaugeSet(blockedProcesses, float64(count), map[string]string{"node": m.node})
 }
 
 // PodIOReadBytesTotal returns a Prometheus gauge for a pod's cumulative bytes read, from its cgroup.

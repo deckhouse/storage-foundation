@@ -25,7 +25,8 @@ import (
 	"time"
 
 	"github.com/deckhouse/sds-common-lib/fs"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
+	"github.com/deckhouse/sds-common-lib/monitoring"
 )
 
 const (
@@ -55,7 +56,7 @@ type Config struct {
 	ControllerNamespace     string
 	MachineID               string
 	NodeName                string
-	LogLevel                logger.Verbosity
+	LogLevel                sdslogger.Verbosity
 	MetricsPort             string
 	BlockDeviceScanInterval time.Duration
 	VolumeGroupScanInterval time.Duration
@@ -136,9 +137,9 @@ func NewConfig(fileSystem fs.OS) (*Config, error) {
 
 	logLevel := os.Getenv(LogLevel)
 	if logLevel == "" {
-		cfg.LogLevel = logger.DebugLevel
+		cfg.LogLevel = sdslogger.DebugLevel
 	} else {
-		cfg.LogLevel = logger.Verbosity(logLevel)
+		cfg.LogLevel = sdslogger.Verbosity(logLevel)
 	}
 
 	machID, err := getMachineID(fileSystem)
@@ -147,10 +148,12 @@ func NewConfig(fileSystem fs.OS) (*Config, error) {
 	}
 	cfg.MachineID = machID
 
-	cfg.MetricsPort = os.Getenv(MetricsPort)
-	if cfg.MetricsPort == "" {
-		cfg.MetricsPort = ":4202"
+	// Keep accepting METRICS_PORT for deployments using the previous configuration.
+	legacyMetricsAddress := os.Getenv(MetricsPort)
+	if legacyMetricsAddress == "" {
+		legacyMetricsAddress = ":4202"
 	}
+	cfg.MetricsPort = monitoring.BindAddressFromEnvOr(legacyMetricsAddress)
 
 	cfg.HealthProbeBindAddress = os.Getenv(DefaultHealthProbeBindAddressEnvName)
 	if cfg.HealthProbeBindAddress == "" {

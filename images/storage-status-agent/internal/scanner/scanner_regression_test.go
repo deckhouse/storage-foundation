@@ -22,11 +22,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/deckhouse/sds-common-lib/fs/fake"
+	sdslogger "github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/cache"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/mountinfo"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/scanner"
 	"github.com/deckhouse/storage-foundation/images/storage-status-common/config"
-	"github.com/deckhouse/storage-foundation/images/storage-status-common/logger"
 )
 
 // scanner.ConvertMountPointToPodMount is a regression test for the scanner.ConvertMountPointToPodMount function
@@ -421,7 +421,7 @@ var _ = Describe("ExtractPodInfoFromVolumeMount and ExtractPodInfoFromVolumeDevi
 			// and GetMountStatus calls within the iterator is fixed
 
 			// Create a logger and config
-			log, _ := logger.NewLogger("test")
+			log := sdslogger.NewNop()
 			cfg := config.Config{}
 
 			// Create a scanner with a fake filesystem
