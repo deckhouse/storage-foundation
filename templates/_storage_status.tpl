@@ -1,5 +1,10 @@
+{{- /* The storage status component is in development: it runs only when storageStatusEnabled is set, on a
+development build of Deckhouse, and never next to the storage-status module, which writes the same resources. */ -}}
 {{- define "storage-foundation.storage_status_enabled" -}}
-  {{- if not (.Values.global.enabledModules | has "storage-status") -}}
+  {{- $settings := .Values.storageFoundation | default dict -}}
+  {{- $deckhouseVersion := (.Values.global).deckhouseVersion | default "" | toString -}}
+  {{- $devDeckhouse := or (hasPrefix "dev" $deckhouseVersion) (hasSuffix "dev" $deckhouseVersion) -}}
+  {{- if and (dig "storageStatusEnabled" false $settings) $devDeckhouse (not (.Values.global.enabledModules | has "storage-status")) -}}
 true
   {{- end -}}
 {{- end -}}

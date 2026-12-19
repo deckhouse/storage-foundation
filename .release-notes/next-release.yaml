@@ -2,9 +2,15 @@
 # (the file name must match the git tag) and fill it in.
 date: "2026-xx-xx"
 summary: ""
-highlights: []
+highlights:
+  - "The `PersistentVolumeFilesystemIsRO`, `PersistentVolumeFilesystemErrors` and `PersistentVolumeFilesystemShutdown` alerts name the Pod and the PersistentVolumeClaim of volumes in user namespaces as well."
+
+new_features:
+  - "The storage status checks of the `storage-status` module are being moved into storage-foundation. They are in development: the new `storageStatusEnabled` setting turns them on only on a development build of Deckhouse, and on release builds they do not run. The module now installs the CRDs of their resources (`VolumeAttachmentAvailability`, `DiskAvailability`, `VolumeGroupAvailability`, `StorageModuleAvailability`, `StorageClassNodeAvailability` and `StorageClassAvailability`); no objects of these kinds are created while the checks are off."
 
 fixes:
+  - "The `PersistentVolumeFilesystemIsRO`, `PersistentVolumeFilesystemErrors` and `PersistentVolumeFilesystemShutdown` alerts now name the Pod and the PersistentVolumeClaim also for volumes in user namespaces. With the `observability` module enabled, they carried these labels only for system namespaces."
+  - "Deleting the PersistentVolumeClaim of a completed or expired `DataImport` with `mode: CreatePVC` no longer hangs until the DataImport is garbage-collected: the module releases its finalizer as soon as the claim is deleted, as it already did for a failed import. Such claims also no longer block the deletion of their namespace."
   - "`tls-handshake-controller` now writes its logs. It never set up a logger, so it printed only `log.SetLogger(...) was never called; logs will not be displayed` and dropped the errors of its reconcile loop."
 
 improvements:

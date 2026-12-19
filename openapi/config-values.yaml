@@ -23,6 +23,14 @@ properties:
       Manually enable the high availability mode.
 
       By default, Deckhouse automatically decides whether to enable the HA mode. See [high availability mode for modules](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-highavailability) for details.
+  storageStatusEnabled:
+    type: boolean
+    default: false
+    x-examples: [true, false]
+    description: |
+      Enable the storage status component: the agent on every node and the status controller that report the state of volumes, disks, LVM volume groups, storage modules and StorageClasses in the `storage.deckhouse.io` availability resources.
+
+      The component is in development. It starts only on a development build of Deckhouse; on a release build the setting has no effect. It does not start while the `storage-status` module is enabled either.
   activeProbesEnabled:
     type: boolean
     default: false
@@ -36,4 +44,4 @@ properties:
 
       When the setting is disabled, the module deletes the probe Pods and PersistentVolumeClaims it created and all StorageClassNodeAvailability and StorageClassAvailability resources. The probe volumes are then reclaimed according to the `reclaimPolicy` of their StorageClass: with `Retain`, the released PersistentVolumes stay and must be deleted manually.
 
-      Volume, disk and storage module checks and metrics work regardless of this setting.
+      Volume, disk and storage module checks and metrics work regardless of this setting. The setting has an effect only while the storage status component runs, see `storageStatusEnabled`.

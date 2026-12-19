@@ -13,6 +13,11 @@ properties:
       Ручное управление режимом отказоустойчивости.
 
       По умолчанию режим отказоустойчивости определяется автоматически. Подробнее о [режиме отказоустойчивости модулей](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-highavailability).
+  storageStatusEnabled:
+    description: |
+      Включить компонент статуса хранилищ: агент на каждом узле и контроллер статуса, которые сообщают о состоянии томов, дисков, групп томов LVM, storage-модулей и StorageClass в ресурсах доступности `storage.deckhouse.io`.
+
+      Компонент находится в разработке. Он запускается только на сборке Deckhouse для разработки, на релизной сборке настройка ни на что не влияет. Пока включён модуль `storage-status`, компонент тоже не запускается.
   activeProbesEnabled:
     description: |
       Включить активные проверки StorageClass компонента статуса хранилищ.
@@ -23,4 +28,4 @@ properties:
 
       После выключения параметра модуль удаляет созданные им probe-поды и PersistentVolumeClaim, а также все ресурсы StorageClassNodeAvailability и StorageClassAvailability. Пробные тома затем освобождаются по `reclaimPolicy` их StorageClass: при `Retain` освобождённые PersistentVolume остаются, их нужно удалить вручную.
 
-      Проверки томов, дисков и storage-модулей и метрики работают независимо от этого параметра.
+      Проверки томов, дисков и storage-модулей и метрики работают независимо от этого параметра. Параметр действует, только пока работает компонент статуса хранилищ, см. `storageStatusEnabled`.

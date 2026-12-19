@@ -1,10 +1,13 @@
 positive:
   configValues:
   - {}
+  - { storageStatusEnabled: true }
+  - { storageStatusEnabled: true, activeProbesEnabled: true }
   values:
   - { internal: {} }
 negative:
   configValues:
   - { somethingInConfig: yes }
+  - { storageStatusEnabled: "yes" }
   values:
   - { somethingInConfig: yes }

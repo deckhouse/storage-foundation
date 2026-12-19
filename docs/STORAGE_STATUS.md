@@ -4,7 +4,11 @@ weight: 60
 description: "Status resources and checks of volumes, StorageClasses, disks, and storage modules."
 ---
 
-The storage status checks report whether volumes, StorageClasses, disks, and storage modules work. The agent on each node and the status controller write the results to the `storage.deckhouse.io/v1alpha1` cluster-scoped resources. These resources are created and updated by the components, not by users. The components run by default. If the `storage-status` module is enabled in the cluster, it provides the same resources and checks, and the `storage-foundation` components stay off until that module is disabled.
+The storage status checks report whether volumes, StorageClasses, disks, and storage modules work. The agent on each node and the status controller write the results to the `storage.deckhouse.io/v1alpha1` cluster-scoped resources. These resources are created and updated by the components, not by users.
+
+{{< alert level="warning" >}}
+The storage status component is in development. It runs only on a development build of Deckhouse and only with the [`storageStatusEnabled`](configuration.html#parameters-storagestatusenabled) setting turned on; on a release build of Deckhouse it does not start. If the `storage-status` module is enabled in the cluster, it provides the same resources and checks, and the `storage-foundation` components stay off until that module is disabled.
+{{< /alert >}}
 
 ## Resources
 
@@ -61,7 +65,9 @@ The `Storage Status` Grafana dashboard shows the space, disk I/O, NFS, and block
 
 ## Configuration
 
-The components use the `logLevel` setting of the module.
+The `storageStatusEnabled` setting of the module (`false` by default) turns the components on; it takes effect only on a development build of Deckhouse. The components use the `logLevel` setting of the module.
+
+The probes of the active checks are removed by the status controller, which stops together with the components. Before you turn `storageStatusEnabled` off or move the cluster to a release build of Deckhouse, turn `activeProbesEnabled` off and wait until no `StorageClassNodeAvailability` and `StorageClassAvailability` resources are left. If the components are already off while probes are left, turn `storageStatusEnabled` back on with `activeProbesEnabled` off: the status controller removes only the probes it owns and leaves other claims alone. Do not delete PersistentVolumeClaims by the `storage.deckhouse.io/storage-class-name` label alone: the label does not prove that a claim is a probe.
 
 The `activeProbesEnabled` setting of the module (`false` by default) turns on the active StorageClass checks: the node probe and the volume lifecycle check. All other checks and the metrics work without it. When it is on, the module:
 
@@ -81,5 +87,6 @@ spec:
   version: 1
   enabled: true
   settings:
+    storageStatusEnabled: true
     activeProbesEnabled: true
 ```

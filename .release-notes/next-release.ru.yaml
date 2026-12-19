@@ -2,9 +2,15 @@
 # (имя файла должно совпадать с тегом) и заполнить.
 date: "2026-xx-xx"
 summary: ""
-highlights: []
+highlights:
+  - "Алерты `PersistentVolumeFilesystemIsRO`, `PersistentVolumeFilesystemErrors` и `PersistentVolumeFilesystemShutdown` указывают под и PersistentVolumeClaim и для томов в пользовательских пространствах имён."
+
+new_features:
+  - "Проверки состояния хранилища из модуля `storage-status` переносятся в storage-foundation. Они находятся в разработке: новая настройка `storageStatusEnabled` включает их только на сборке Deckhouse для разработки, на релизных сборках они не запускаются. Модуль теперь устанавливает CRD их ресурсов (`VolumeAttachmentAvailability`, `DiskAvailability`, `VolumeGroupAvailability`, `StorageModuleAvailability`, `StorageClassNodeAvailability` и `StorageClassAvailability`); пока проверки выключены, объекты этих видов не создаются."
 
 fixes:
+  - "Алерты `PersistentVolumeFilesystemIsRO`, `PersistentVolumeFilesystemErrors` и `PersistentVolumeFilesystemShutdown` теперь указывают под и PersistentVolumeClaim и для томов в пользовательских пространствах имён. При включённом модуле `observability` эти метки были только у системных пространств имён."
+  - "Удаление PersistentVolumeClaim завершённого или истёкшего `DataImport` с `mode: CreatePVC` больше не зависает до удаления DataImport сборщиком мусора: модуль снимает свой финализатор сразу после удаления PVC, как раньше делал для импорта с ошибкой. Такие PVC больше не мешают удалению своего пространства имён."
   - "`tls-handshake-controller` теперь пишет логи. Логгер в нём не настраивался, поэтому он выводил только `log.SetLogger(...) was never called; logs will not be displayed` и терял ошибки reconciliation."
 
 improvements:
