@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/deckhouse/sds-common-lib v0.32.0
 	github.com/deckhouse/storage-foundation/api v0.0.0-00010101000000-000000000000
-	github.com/google/cel-go v0.29.2
+	github.com/google/cel-go v0.30.0
 	github.com/kubernetes-csi/external-snapshotter/client/v6 v6.3.0
 	github.com/slok/kubewebhook/v2 v2.7.0
 	k8s.io/api v0.37.4
