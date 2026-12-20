@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/deckhouse/sds-common-lib v0.32.0
 	github.com/go-logr/logr v1.4.4
-	github.com/onsi/ginkgo/v2 v2.38.0
+	github.com/onsi/ginkgo/v2 v2.39.1
 	github.com/onsi/gomega v1.46.0
 	github.com/stretchr/testify v1.12.1
 	k8s.io/api v0.37.4
