@@ -12,7 +12,7 @@ require (
 	github.com/deckhouse/deckhouse v1.78.10
 	github.com/deckhouse/deckhouse/pkg/metrics-storage v0.4.0
 	github.com/go-logr/logr v1.4.4
-	github.com/kubernetes-csi/external-snapshotter/client/v8 v8.2.0
+	github.com/kubernetes-csi/external-snapshotter/client/v8 v8.7.0
 	github.com/onsi/ginkgo/v2 v2.37.0
 	github.com/onsi/gomega v1.45.0
 	github.com/prometheus/client_golang v1.25.0

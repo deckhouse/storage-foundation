@@ -8,7 +8,7 @@ require (
 	github.com/deckhouse/storage-foundation/common v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/virtualization/api v0.15.0
 	github.com/go-logr/logr v1.4.4
-	github.com/kubernetes-csi/external-snapshotter/client/v8 v8.2.0
+	github.com/kubernetes-csi/external-snapshotter/client/v8 v8.7.0
 	github.com/samber/lo v1.51.0
 	github.com/stretchr/testify v1.12.1
 	k8s.io/api v0.37.4
