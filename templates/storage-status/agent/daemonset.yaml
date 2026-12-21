@@ -1,4 +1,5 @@
 {{- if include "storage-foundation.storage_status_enabled" . }}
+{{- $publicDomainTemplate := .Values.global.modules.publicDomainTemplate | default "" }}
 {{- if (include "helm_lib_api_version_exists" (list . "autoscaling.k8s.io/v1/VerticalPodAutoscaler")) }}
 ---
 apiVersion: autoscaling.k8s.io/v1
@@ -146,8 +147,10 @@ spec:
                   fieldPath: metadata.namespace
             - name: ingressClassName
               value: {{ include "helm_lib_module_ingress_class" . | quote }}
+            {{- if contains "%s" $publicDomainTemplate }}
             - name: ingressPublicDomain
               value: {{ include "helm_lib_module_public_domain" (list . "%s") | quote }}
+            {{- end }}
         - name: kube-rbac-proxy
           image: {{ include "helm_lib_module_common_image" (list . "kubeRbacProxy") }}
           imagePullPolicy: IfNotPresent

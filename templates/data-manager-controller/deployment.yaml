@@ -3,6 +3,15 @@
 {{- if or $dhVersionIsDev (semverCompare ">=1.77" .Values.global.deckhouseVersion) }}
 {{- $originIngressNamespace = "kube-system" }}
 {{- end }}
+{{- $additionalControllerEnvs := list
+  (dict "name" "ORIGIN_INGRESS_NAMESPACE" "value" $originIngressNamespace)
+  (dict "name" "HA_MODE" "value" (include "helm_lib_is_ha_to_value" (list . "true" "false")))
+  (dict "name" "ingressClassName" "value" (include "helm_lib_module_ingress_class" .))
+}}
+{{- $publicDomainTemplate := .Values.global.modules.publicDomainTemplate | default "" }}
+{{- if contains "%s" $publicDomainTemplate }}
+{{- $additionalControllerEnvs = append $additionalControllerEnvs (dict "name" "ingressPublicDomain" "value" (include "helm_lib_module_public_domain" (list . "%s"))) }}
+{{- end }}
 
 {{- $config := dict
   "fullname" "data-manager-controller"
@@ -14,10 +23,6 @@
   "controllerMetricsPort" .Values.storageFoundation.internal.dataManagerMetricsPort
   "controllerMetricsProxyPort" .Values.storageFoundation.internal.dataManagerMetricsProxyPort
   "controllerMetricsInProcessAuthorization" true
-  "additionalControllerEnvs" (list
-    (dict "name" "ORIGIN_INGRESS_NAMESPACE" "value" $originIngressNamespace)
-    (dict "name" "HA_MODE" "value" (include "helm_lib_is_ha_to_value" (list . "true" "false")))
-    (dict "name" "ingressClassName" "value" (include "helm_lib_module_ingress_class" .))
-    (dict "name" "ingressPublicDomain" "value" (include "helm_lib_module_public_domain" (list . "%s"))))
+  "additionalControllerEnvs" $additionalControllerEnvs
 }}
 {{- include "helm_lib_module_controller_manifests" (list . $config) }}

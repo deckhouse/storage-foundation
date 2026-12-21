@@ -316,6 +316,8 @@ func mutateReadyByErr(dataImport *dev1alpha1.DataImport, reconcileErr error) {
 		reason = common.ReasonCleanupFailed
 	case errors.Is(reconcileErr, ErrTargetFailed):
 		reason = common.ReasonTargetFailed
+	case errors.Is(reconcileErr, publish.ErrPublicDomainNotConfigured):
+		reason = common.ReasonPublishFailed
 	default:
 		return
 	}

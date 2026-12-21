@@ -18,6 +18,7 @@ package publish
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -49,6 +50,9 @@ const (
 	AnnotationCORSExposeHeaders = "nginx.ingress.kubernetes.io/cors-expose-headers"
 	AnnotationProxyBodySize     = "nginx.ingress.kubernetes.io/proxy-body-size"
 )
+
+// ErrPublicDomainNotConfigured means publishing was requested without a configured cluster-wide public domain.
+var ErrPublicDomainNotConfigured = errors.New("publishing requires the cluster-wide public domain template: set global.modules.publicDomainTemplate in the global ModuleConfig")
 
 // CORSStandardAllowHeaders is the baseline request-header list every cors-allow-headers value must
 // re-state. The annotation REPLACES the ingress-nginx default instead of extending it, so a value
@@ -99,8 +103,8 @@ func EnsureIngressResource(ctx context.Context, cl client.Client, rd client.Read
 	logger.Info("Ensuring Ingress resource")
 
 	publicDomain, exists := os.LookupEnv("ingressPublicDomain")
-	if !exists {
-		return "", fmt.Errorf("environment variable ingressPublicDomain not defined")
+	if !exists || strings.TrimSpace(publicDomain) == "" {
+		return "", ErrPublicDomainNotConfigured
 	}
 
 	ingressClassName, ok := os.LookupEnv("ingressClassName")

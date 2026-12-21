@@ -217,6 +217,7 @@ data transfer resources. Each item ends with the way the `d8 data` commands set 
   the published endpoint otherwise. Explicit `--publish=true` or `--publish=false` overrides this choice. If the check
   cannot decide, the command fails; see
   [d8 cannot auto-detect the publish mode](#d8-cannot-auto-detect-the-publish-mode).
+  Publishing requires the cluster-wide `publicDomainTemplate` and a TLS certificate for the `api` host; internal export with `--publish=false` works without them.
 
 DataExport and DataImport are created in the namespace of the source PVC or of the PVC to be created. In `d8 data`:
 without `-n`, the commands use the namespace of the current kubeconfig context, or `default` when the context sets none,

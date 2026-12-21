@@ -17,6 +17,7 @@ limitations under the License.
 package publish
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -25,6 +26,15 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
+
+func TestEnsureIngressResourceRequiresPublicDomain(t *testing.T) {
+	t.Setenv("ingressPublicDomain", "")
+
+	_, err := EnsureIngressResource(context.Background(), nil, nil, testIngressCfg())
+
+	assert.ErrorIs(t, err, ErrPublicDomainNotConfigured)
+	assert.EqualError(t, err, ErrPublicDomainNotConfigured.Error())
+}
 
 const (
 	testConsoleHost  = "console.example.com"

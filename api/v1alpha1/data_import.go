@@ -66,7 +66,7 @@ import (
 // +crd-enricher:raw:properties.status.properties.conditions.items.properties.type.enum=[Ready, UploadFinished, Completed]
 // +crd-enricher:raw:properties.status.properties.conditions.items.properties.status.description=Condition status.
 // +crd-enricher:raw:properties.status.properties.conditions.items.properties.reason.description=Current condition status reason.
-// +crd-enricher:raw:properties.status.properties.conditions.items.properties.reason.enum=[Pending, PVCCreated, ServerReady, InProgress, Expired, Deleted, UploadFinished, Completed, Failed, TargetFailed, CleanupFailed]
+// +crd-enricher:raw:properties.status.properties.conditions.items.properties.reason.enum=[Pending, PVCCreated, ServerReady, InProgress, Expired, Deleted, UploadFinished, Completed, Failed, TargetFailed, CleanupFailed, PublishFailed]
 // +crd-enricher:raw:properties.status.properties.conditions.items.properties.message.description="Human-readable message indicating details about the transition.\n\nThis may be an empty string."
 // +crd-enricher:raw:properties.status.properties.conditions.items.properties.lastTransitionTime.description="Last time the condition transitioned from one status to another.\n\nThis should be when the underlying condition changed.\nIf the last transition time is not known, then using the time when the API field changed is acceptable."
 // +crd-enricher:raw:properties.status.properties.conditions.items.properties.observedGeneration.description="The `.metadata.generation` that the condition was set based upon.\n\nFor instance, if `.metadata.generation` is currently 12, but the `.status.conditions[x].observedGeneration` is 9, the condition is out of date.\nwith respect to the current state of the instance."

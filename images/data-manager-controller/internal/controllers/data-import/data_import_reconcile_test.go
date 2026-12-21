@@ -42,6 +42,7 @@ import (
 	dev1alpha1 "github.com/deckhouse/storage-foundation/api/v1alpha1"
 	"github.com/deckhouse/storage-foundation/common"
 	"github.com/deckhouse/storage-foundation/common/config"
+	"github.com/deckhouse/storage-foundation/common/publish"
 )
 
 func reconcileScheme(t *testing.T) *runtime.Scheme {
@@ -58,6 +59,24 @@ func reconcileScheme(t *testing.T) *runtime.Scheme {
 
 func diReq(di *dev1alpha1.DataImport) ctrl.Request {
 	return ctrl.Request{NamespacedName: types.NamespacedName{Namespace: di.Namespace, Name: di.Name}}
+}
+
+func TestMutateReadyByErr_PublicDomainNotConfigured(t *testing.T) {
+	t.Setenv("ingressPublicDomain", "")
+	di := &dev1alpha1.DataImport{
+		Spec: dev1alpha1.DataImportSpec{Publish: true},
+	}
+
+	_, err := publish.EnsureIngressResource(context.Background(), nil, nil, publish.IngressCfg{})
+	require.ErrorIs(t, err, publish.ErrPublicDomainNotConfigured)
+
+	mutateReadyByErr(di, err)
+
+	ready := meta.FindStatusCondition(di.Status.Conditions, string(common.ConditionReady))
+	require.NotNil(t, ready)
+	assert.Equal(t, metav1.ConditionFalse, ready.Status)
+	assert.Equal(t, string(common.ReasonPublishFailed), ready.Reason)
+	assert.Contains(t, ready.Message, publish.ErrPublicDomainNotConfigured.Error())
 }
 
 // createPVCImport builds a CreatePVC DataImport keyed on the given name; the imported bytes land directly
