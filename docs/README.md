@@ -102,9 +102,10 @@ Any CA in the bundle can issue a certificate for any name, and every node accept
 peers of every storage module, not only those it was added for. For this reason only cluster administrators
 (`ClusterAdmin` and above) can create, change, or delete `KernelTrustedCA` objects; other roles can only read them.
 
-The `TLSHandshakeReady` condition of the `storage-foundation` Module becomes `True` only after all target nodes have
-applied the current bundle. A node whose kernel lacks the TLS handshake service is marked with the
-`storage.deckhouse.io/tls-handshake=unsupported` label and keeps this condition from becoming ready.
+`TLSHandshakeReady` becomes `True` only after all target nodes have applied the current bundle. A node whose
+kernel lacks the TLS handshake service is marked with the `storage.deckhouse.io/tls-handshake=unsupported` label
+and keeps this condition from becoming ready. With Module v2, see the TLS handshake controller log; without
+Module v2, see the condition in the `storage-foundation` Module status.
 
 ## Limitations
 

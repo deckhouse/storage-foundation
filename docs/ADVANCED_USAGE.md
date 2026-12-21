@@ -6,10 +6,16 @@ description: "HTTP client authentication, manual permissions, and volume export 
 
 ## Diagnosing the kernel TLS handshake service
 
-Check the module condition, trusted CA objects, node workload, and unsupported-node labels:
+With Module v2, the TLS handshake controller logs `TLSHandshakeReady` with the status, reason, and message when they change.
+Without Module v2, the same condition is available in the Module status. Inspect trusted CA objects, the DaemonSet,
+and unsupported-node labels in either mode:
 
 ```bash
+# Module v2
+d8 k -n d8-storage-foundation logs deploy/tls-handshake-controller
+# Without Module v2
 d8 k get module storage-foundation -o jsonpath='{range .status.conditions[?(@.type=="TLSHandshakeReady")]}{.status}{" "}{.reason}{" "}{.message}{"\n"}{end}'
+
 d8 k get kerneltrustedcas
 d8 k -n d8-storage-foundation get daemonset tlshd
 d8 k get nodes -l storage.deckhouse.io/tls-handshake=unsupported

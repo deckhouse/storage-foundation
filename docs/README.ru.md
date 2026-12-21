@@ -104,9 +104,10 @@ Trust bundle общий для всех потребителей хранили�
 объекты `KernelTrustedCA` могут только администраторы кластера (`ClusterAdmin` и выше); остальные роли могут их только
 читать.
 
-Условие `TLSHandshakeReady` объекта Module `storage-foundation` становится `True` только после применения текущего
-bundle всеми целевыми узлами. Узел без поддержки TLS handshake service в ядре получает метку
-`storage.deckhouse.io/tls-handshake=unsupported`, а условие готовности остаётся отрицательным.
+Условие `TLSHandshakeReady` становится `True` только после применения текущего набора CA всеми целевыми узлами.
+Узел без поддержки TLS-рукопожатий в ядре получает метку `storage.deckhouse.io/tls-handshake=unsupported`,
+а условие готовности остаётся отрицательным. В режиме Module v2 смотрите журнал контроллера TLS-рукопожатий,
+без Module v2 — условие в статусе Module `storage-foundation`.
 
 ## Ограничения
 

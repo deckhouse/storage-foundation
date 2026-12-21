@@ -20,13 +20,16 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"text/template"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -50,14 +53,6 @@ const (
 
 	// rbacV2Dir holds the roles a cluster administrator grants to people and service accounts.
 	rbacV2Dir = "templates/rbacv2"
-
-	// The exact lines the RBACv2 migration script writes around the two objects of a template, and
-	// the one-sided gate of a file that ships the legacy object only. Nothing else is recognized:
-	// see splitSchemeBranches.
-	newSchemeGate    = `{{- if eq (include "storage-foundation.rbacv2_new_scheme" .) "true" }}`
-	legacySchemeGate = `{{- if ne (include "storage-foundation.rbacv2_new_scheme" .) "true" }}`
-	schemeElse       = `{{- else }}`
-	schemeEnd        = `{{- end }}`
 
 	// transferVolumeDataRoleName and legacyTransferVolumeDataRoleName are spelled out here on purpose.
 	// They are public names that documentation and RoleBindings outside this repository refer to, the
@@ -209,71 +204,34 @@ func authorizedSubresources() []string {
 	return pairs
 }
 
-// splitSchemeBranches returns the part of a template the new scheme renders and the part the legacy
-// scheme renders. It understands exactly the shapes the chart uses and nothing more:
-//
-//   - no Helm action at all: both schemes render the whole file;
-//   - newSchemeGate on the first line, schemeElse, schemeEnd on the last non-empty line: the new
-//     scheme renders what is between the gate and the else, the legacy one what is between the else
-//     and the end;
-//   - newSchemeGate or legacySchemeGate on the first line and schemeEnd on the last non-empty line,
-//     with no else: that one scheme renders the body, the other one renders nothing.
-//
-// Any other "{{" in the file — another action, a gate in a different spelling, a gate that does not
-// span the whole file, a gate inside a comment — fails the test. Guessing at a template it does not
-// understand would let a guard below read the wrong branch, or none, and still pass; a file like that
-// needs the chart rendered, and this helper to be replaced by a renderer rather than stretched.
-func splitSchemeBranches(t *testing.T, path string, raw []byte) (newPart, legacyPart []byte) {
+// renderRBACv2Template renders the RBAC templates with the selected scheme and module API.
+// The scheme helper is the only Helm include supported here; unrecognized includes fail the test.
+func renderRBACv2Template(t *testing.T, path string, raw []byte, scheme rbacScheme, moduleV2 bool) []byte {
 	t.Helper()
 
-	lines := strings.Split(string(raw), "\n")
-	last := len(lines) - 1
-	for last >= 0 && strings.TrimSpace(lines[last]) == "" {
-		last--
+	functions := template.FuncMap{
+		"include": func(name string, _ any) (string, error) {
+			if name != "storage-foundation.rbacv2_new_scheme" {
+				return "", fmt.Errorf("unsupported Helm include %q", name)
+			}
+			return strconv.FormatBool(scheme.newModel), nil
+		},
 	}
+	parsed, err := template.New(path).Funcs(functions).Option("missingkey=error").Parse(string(raw))
+	require.NoError(t, err)
 
-	var actions []int
-	for i, line := range lines {
-		if strings.Contains(line, "{{") {
-			actions = append(actions, i)
-		}
-	}
-	if len(actions) == 0 {
-		return raw, raw
-	}
-
-	join := func(from, to int) []byte { return []byte(strings.Join(lines[from:to], "\n") + "\n") }
-	lineIs := func(i int, want string) bool { return strings.TrimRight(lines[i], " \t\r") == want }
-
-	switch {
-	case len(actions) == 3 && actions[0] == 0 && actions[2] == last &&
-		lineIs(0, newSchemeGate) && lineIs(actions[1], schemeElse) && lineIs(last, schemeEnd):
-		return join(1, actions[1]), join(actions[1]+1, last)
-	case len(actions) == 2 && actions[0] == 0 && actions[1] == last &&
-		lineIs(0, newSchemeGate) && lineIs(last, schemeEnd):
-		return join(1, last), nil
-	case len(actions) == 2 && actions[0] == 0 && actions[1] == last &&
-		lineIs(0, legacySchemeGate) && lineIs(last, schemeEnd):
-		return nil, join(1, last)
-	}
-
-	require.FailNowf(t, "unsupported template",
-		"%s carries Helm actions on line(s) %v that are not the scheme gate this test knows how to read; "+
-			"the guards here must render the chart to cover it", path, actions)
-
-	return nil, nil
+	values := map[string]any{"Values": map[string]any{
+		"global": map[string]bool{"moduleV2Enabled": moduleV2},
+	}}
+	var result bytes.Buffer
+	require.NoError(t, parsed.Execute(&result, values))
+	return result.Bytes()
 }
 
 // loadRBACv2ClusterRoles parses every ClusterRole the given scheme ships under templates/rbacv2 and
 // reports how much was read, so that "nothing violates the rule" can be told apart from "nothing was
 // examined".
-//
-// Limit: the files are read as plain YAML once splitSchemeBranches has picked the branch of the
-// scheme. That is sound only because this part of the chart carries no Helm actions other than that
-// gate today (unlike, say, templates/user-authz-cluster-roles.yaml, which does). Should a role here
-// gain other templating, splitSchemeBranches fails on it, and this helper must learn to render the
-// chart — narrowing its scope to the files that still parse would quietly shrink the guard to nothing.
-func loadRBACv2ClusterRoles(t *testing.T, scheme rbacScheme) (roles []rbacv1.ClusterRole, files, documents int) {
+func loadRBACv2ClusterRoles(t *testing.T, scheme rbacScheme, moduleV2 bool) (roles []rbacv1.ClusterRole, files, documents int) {
 	t.Helper()
 
 	dir := filepath.Join(repoRoot, rbacV2Dir)
@@ -293,12 +251,7 @@ func loadRBACv2ClusterRoles(t *testing.T, scheme rbacScheme) (roles []rbacv1.Clu
 		if err != nil {
 			return err
 		}
-		newPart, legacyPart := splitSchemeBranches(t, path, raw)
-		part := legacyPart
-		if scheme.newModel {
-			part = newPart
-		}
-
+		part := renderRBACv2Template(t, path, raw, scheme, moduleV2)
 		reader := yaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(part)))
 		for {
 			document, err := reader.Read()
@@ -329,12 +282,36 @@ func loadRBACv2ClusterRoles(t *testing.T, scheme rbacScheme) (roles []rbacv1.Clu
 func loadSchemeRoles(t *testing.T, scheme rbacScheme) []rbacv1.ClusterRole {
 	t.Helper()
 
-	roles, files, documents := loadRBACv2ClusterRoles(t, scheme)
+	roles, files, documents := loadRBACv2ClusterRoles(t, scheme, false)
 	t.Logf("%s: read %d YAML file(s) and %d document(s) under %s, %d ClusterRole(s)",
 		scheme.name, files, documents, rbacV2Dir, len(roles))
 	require.NotEmptyf(t, roles, "%s: no ClusterRole was read, so this check compared nothing", scheme.name)
 
 	return roles
+}
+
+func TestModuleConfigurationRolesMatchModuleAPI(t *testing.T) {
+	for _, scheme := range rbacSchemes {
+		for _, mode := range []struct {
+			enabled  bool
+			resource string
+		}{{false, "moduleconfigs"}, {true, "modules"}} {
+			t.Run(scheme.name+"/"+mode.resource, func(t *testing.T) {
+				roles, _, _ := loadRBACv2ClusterRoles(t, scheme, mode.enabled)
+				for _, name := range scheme.roleNames[:2] {
+					role := findClusterRole(t, roles, scheme, name)
+					var resources []string
+					for _, rule := range role.Rules {
+						if slices.Contains(rule.APIGroups, "deckhouse.io") &&
+							slices.Contains(rule.ResourceNames, "storage-foundation") {
+							resources = append(resources, rule.Resources...)
+						}
+					}
+					require.Equal(t, []string{mode.resource}, resources, "%s module configuration resources", name)
+				}
+			})
+		}
+	}
 }
 
 // findClusterRole returns the role with the given name, failing the test when it is absent.
@@ -527,7 +504,7 @@ func TestTransferVolumeDataCapabilityAggregatesOnlyIntoNamespaceManagerAndBackup
 // Limit: the walk covers templates/rbacv2 and nothing beyond it, so "no other role" here means no
 // other role under THAT directory, not of this chart. Every other ClusterRole this chart defines sits
 // in a templated file — the rbac-for-us.yaml ones and templates/user-authz-cluster-roles.yaml — which
-// splitSchemeBranches refuses and the flat YAML parser of loadRBACv2ClusterRoles cannot read, so
+// the limited renderer in loadRBACv2ClusterRoles does not support, so
 // widening the walk is not a matter of changing a path: a check covering them has to render the chart.
 // Several of those roles hold mutating verbs on the transfer objects, and the label appearing on one
 // of them would go unnoticed here and by the ban below alike, since the ban looks at the

@@ -6,10 +6,16 @@ description: "Аутентификация HTTP-клиента, ручная н�
 
 ## Диагностика сервиса рукопожатий kernel TLS
 
-Проверьте условие модуля, объекты доверенных CA, узловой workload и метки неподдерживаемых узлов:
+В режиме Module v2 контроллер TLS-рукопожатий пишет в журнал `TLSHandshakeReady` со статусом, причиной и сообщением
+при их изменении. Без Module v2 то же условие доступно в статусе Module. Объекты доверенных CA, DaemonSet и метки
+неподдерживаемых узлов можно проверить в обоих режимах:
 
 ```bash
+# Module v2
+d8 k -n d8-storage-foundation logs deploy/tls-handshake-controller
+# Без Module v2
 d8 k get module storage-foundation -o jsonpath='{range .status.conditions[?(@.type=="TLSHandshakeReady")]}{.status}{" "}{.reason}{" "}{.message}{"\n"}{end}'
+
 d8 k get kerneltrustedcas
 d8 k -n d8-storage-foundation get daemonset tlshd
 d8 k get nodes -l storage.deckhouse.io/tls-handshake=unsupported

@@ -39,11 +39,29 @@ const expirationWarning = 30 * 24 * time.Hour
 
 type Reconciler struct {
 	client.Client
-	Reader    client.Reader
-	Now       func() time.Time
-	Publisher *ModuleStatusPublisher
+	Reader          client.Reader
+	Now             func() time.Time
+	Publisher       *ModuleStatusPublisher
+	ModuleV2Enabled bool
+	lastReadiness   tlsReadiness
 	// TLSHDDebug is written into the [debug] section of the tlshd.conf it renders.
 	TLSHDDebug TLSHDDebug
+}
+
+type tlsReadiness struct {
+	status, reason, message string
+}
+
+func (r *Reconciler) publishReadiness(ctx context.Context, status, reason, message string) error {
+	if !r.ModuleV2Enabled {
+		return r.Publisher.Publish(ctx, status, reason, message)
+	}
+	readiness := tlsReadiness{status: status, reason: reason, message: message}
+	if readiness != r.lastReadiness {
+		ctrl.LoggerFrom(ctx).Info("TLSHandshakeReady", "status", status, "reason", reason, "message", message)
+		r.lastReadiness = readiness
+	}
+	return nil
 }
 
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
@@ -91,7 +109,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 		if err := r.deleteRuntimeSecret(ctx); err != nil {
 			return ctrl.Result{}, err
 		}
-		if r.Publisher != nil {
+		if r.Publisher != nil || r.ModuleV2Enabled {
 			reason, message := "Disabled", "No trusted certificate authority is enabled"
 			if len(list.Items) != 0 {
 				reason, message = "InvalidTrustSource", "No KernelTrustedCA passed semantic validation"
@@ -102,7 +120,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 			if handover.ModuleEnabled && handover.Err != nil {
 				reason, message = "IncompatibleCsiNfs", handover.Err.Error()
 			}
-			if err := r.Publisher.Publish(ctx, "False", reason, message); err != nil {
+			if err := r.publishReadiness(ctx, "False", reason, message); err != nil {
 				return ctrl.Result{}, err
 			}
 		}
@@ -121,17 +139,17 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 	if err := r.writeRuntimeSecret(ctx, data, checksum); err != nil {
 		return ctrl.Result{}, err
 	}
-	if r.Publisher != nil {
+	if r.Publisher != nil || r.ModuleV2Enabled {
 		if handover.ModuleEnabled && handover.Err != nil {
-			if err := r.Publisher.Publish(ctx, "False", "IncompatibleCsiNfs", handover.Err.Error()); err != nil {
+			if err := r.publishReadiness(ctx, "False", "IncompatibleCsiNfs", handover.Err.Error()); err != nil {
 				return ctrl.Result{}, err
 			}
 		} else if identityErr != nil {
-			if err := r.Publisher.Publish(ctx, "False", "ClientIdentityUnavailable", identityErr.Error()); err != nil {
+			if err := r.publishReadiness(ctx, "False", "ClientIdentityUnavailable", identityErr.Error()); err != nil {
 				return ctrl.Result{}, err
 			}
 		} else if handover.ModuleEnabled && handover.DesiredOwner == "csi-nfs" {
-			if err := r.Publisher.Publish(ctx, "False", "Passive", "csi-nfs remains the desired tlshd owner"); err != nil {
+			if err := r.publishReadiness(ctx, "False", "Passive", "csi-nfs remains the desired tlshd owner"); err != nil {
 				return ctrl.Result{}, err
 			}
 		} else {
@@ -139,7 +157,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 			if aggregateErr != nil {
 				return ctrl.Result{}, aggregateErr
 			}
-			if err := r.Publisher.Publish(ctx, status, reason, message); err != nil {
+			if err := r.publishReadiness(ctx, status, reason, message); err != nil {
 				return ctrl.Result{}, err
 			}
 		}
@@ -178,12 +196,26 @@ func (r *Reconciler) readHandover(ctx context.Context) handoverState {
 
 func (r *Reconciler) csiNFSModuleEnabled(ctx context.Context) (bool, error) {
 	module := &unstructured.Unstructured{}
-	module.SetGroupVersionKind(moduleGVK)
+	gvk := moduleGVK
+	if r.ModuleV2Enabled {
+		gvk.Version = "v1beta1"
+	}
+	module.SetGroupVersionKind(gvk)
 	if err := r.reader().Get(ctx, client.ObjectKey{Name: "csi-nfs"}, module); err != nil {
 		if apierrors.IsNotFound(err) {
 			return false, nil
 		}
 		return false, fmt.Errorf("read Module/csi-nfs: %w", err)
+	}
+	if r.ModuleV2Enabled {
+		enabled, found, err := unstructured.NestedBool(module.Object, "status", "enabled")
+		if err != nil {
+			return false, fmt.Errorf("read Module/csi-nfs effective enabled state: %w", err)
+		}
+		if !found {
+			return false, fmt.Errorf("Module/csi-nfs has no effective enabled state")
+		}
+		return enabled, nil
 	}
 	conditions, _, err := unstructured.NestedSlice(module.Object, "status", "conditions")
 	if err != nil {

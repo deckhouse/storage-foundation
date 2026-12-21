@@ -35,8 +35,10 @@ import (
 
 func main() {
 	var metricsAddress, probeAddress string
+	var moduleV2Enabled bool
 	flag.StringVar(&metricsAddress, "metrics-bind-address", "127.0.0.1:8080", "metrics endpoint")
 	flag.StringVar(&probeAddress, "health-probe-bind-address", ":8081", "health endpoint")
+	flag.BoolVar(&moduleV2Enabled, "module-v2-enabled", false, "read Module v1beta1 and report TLS readiness in the controller log")
 	flag.Parse()
 
 	baseLog, err := logger.NewLoggerFromEnv(logger.InfoLevel)
@@ -61,9 +63,16 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	publisher := &controller.ModuleStatusPublisher{Client: mgr.GetClient(), Reader: mgr.GetAPIReader()}
-	tlshdDebug := controller.TLSHDDebugFor(logger.VerbosityFromEnv(logger.InfoLevel))
-	if err := (&controller.Reconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Publisher: publisher, TLSHDDebug: tlshdDebug}).SetupWithManager(mgr); err != nil {
+	reconciler := &controller.Reconciler{
+		Client:          mgr.GetClient(),
+		Reader:          mgr.GetAPIReader(),
+		ModuleV2Enabled: moduleV2Enabled,
+		TLSHDDebug:      controller.TLSHDDebugFor(logger.VerbosityFromEnv(logger.InfoLevel)),
+	}
+	if !moduleV2Enabled {
+		reconciler.Publisher = &controller.ModuleStatusPublisher{Client: mgr.GetClient(), Reader: mgr.GetAPIReader()}
+	}
+	if err := reconciler.SetupWithManager(mgr); err != nil {
 		panic(err)
 	}
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {

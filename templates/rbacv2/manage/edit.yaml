@@ -21,7 +21,11 @@ rules:
 - apiGroups:
   - deckhouse.io
   resources:
+  {{- if (.Values.global).moduleV2Enabled }}
+  - modules
+  {{- else }}
   - moduleconfigs
+  {{- end }}
   resourceNames:
   - storage-foundation
   verbs:
@@ -69,7 +73,11 @@ rules:
   resourceNames:
   - storage-foundation
   resources:
+  {{- if (.Values.global).moduleV2Enabled }}
+  - modules
+  {{- else }}
   - moduleconfigs
+  {{- end }}
   verbs:
   - create
   - update

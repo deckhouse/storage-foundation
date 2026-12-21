@@ -41,6 +41,56 @@ type listRejectingClient struct {
 	client.Client
 }
 
+func TestReconcileModuleV2UsesEffectiveEnablementAndLeavesModuleStatusUntouched(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := storagev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	csiNFS := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "deckhouse.io/v1beta1", "kind": "Module",
+		"metadata": map[string]interface{}{"name": "csi-nfs"},
+		"spec":     map[string]interface{}{"enabled": false},
+		"status":   map[string]interface{}{"enabled": true},
+	}}
+	foundationV1 := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "deckhouse.io/v1alpha1", "kind": "Module",
+		"metadata": map[string]interface{}{"name": "storage-foundation"},
+	}}
+	foundationV2 := foundationV1.DeepCopy()
+	foundationV2.SetAPIVersion("deckhouse.io/v1beta1")
+	if err := unstructured.SetNestedField(foundationV2.Object, true, "status", "enabled"); err != nil {
+		t.Fatal(err)
+	}
+
+	kube := fake.NewClientBuilder().WithScheme(scheme).
+		WithStatusSubresource(foundationV1, foundationV2).
+		WithObjects(csiNFS, foundationV1, foundationV2).Build()
+	reconciler := &Reconciler{
+		Client: kube, ModuleV2Enabled: true,
+		Publisher: &ModuleStatusPublisher{Client: kube, Reader: kube},
+	}
+	if _, err := reconciler.Reconcile(ctx, ctrl.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := reconciler.lastReadiness.reason; got != "IncompatibleCsiNfs" {
+		t.Fatalf("expected enabled csi-nfs without a handover to be incompatible, got %q", got)
+	}
+	for _, module := range []*unstructured.Unstructured{foundationV1, foundationV2} {
+		before := module.DeepCopy()
+		if err := kube.Get(ctx, client.ObjectKeyFromObject(module), module); err != nil {
+			t.Fatal(err)
+		}
+		if _, found, err := unstructured.NestedSlice(module.Object, "status", "conditions"); err != nil || found {
+			t.Fatalf("Module %s status was patched: before=%v after=%v err=%v",
+				module.GetAPIVersion(), before.Object["status"], module.Object["status"], err)
+		}
+	}
+}
+
 func (c *listRejectingClient) List(context.Context, client.ObjectList, ...client.ListOption) error {
 	return errors.New("cached List must not be used")
 }

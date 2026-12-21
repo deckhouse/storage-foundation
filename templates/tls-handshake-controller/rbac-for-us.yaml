@@ -63,12 +63,14 @@ rules:
     verbs: ["get", "list", "watch"]
   - apiGroups: ["deckhouse.io"]
     resources: ["modules"]
-    resourceNames: ["storage-foundation", "csi-nfs"]
+    resourceNames: {{ if .Values.global.moduleV2Enabled }}["csi-nfs"]{{ else }}["storage-foundation", "csi-nfs"]{{ end }}
     verbs: ["get"]
+  {{- if not .Values.global.moduleV2Enabled }}
   - apiGroups: ["deckhouse.io"]
     resources: ["modules/status"]
     resourceNames: ["storage-foundation"]
     verbs: ["get", "patch"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

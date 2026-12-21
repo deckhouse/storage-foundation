@@ -16,7 +16,18 @@ limitations under the License.
 
 package hooks_common
 
-import "testing"
+import (
+	"context"
+	"testing"
+
+	"github.com/deckhouse/module-sdk/pkg"
+	"github.com/deckhouse/module-sdk/testing/helpers"
+	sdkmock "github.com/deckhouse/module-sdk/testing/mock"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/dynamic"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+)
 
 func TestEvaluateOwnership(t *testing.T) {
 	other := caState{Ready: true}
@@ -49,4 +60,77 @@ func TestPointer(t *testing.T) {
 	if v := pointer(true); v == nil || !*v {
 		t.Fatal("pointer must preserve the value")
 	}
+}
+
+func TestModuleStateFromConditions(t *testing.T) {
+	for name, tc := range map[string]struct {
+		conditions []interface{}
+		want       string
+	}{
+		"enabled": {
+			conditions: []interface{}{map[string]interface{}{"type": "EnabledByModuleManager", "status": "True"}},
+			want:       moduleEnabled,
+		},
+		"disabled": {
+			conditions: []interface{}{map[string]interface{}{"type": "EnabledByModuleManager", "status": "False"}},
+			want:       moduleDisabled,
+		},
+		"condition absent": {
+			conditions: []interface{}{map[string]interface{}{"type": "Ready", "status": "True"}},
+			want:       "Unknown",
+		},
+		"invalid status": {
+			conditions: []interface{}{map[string]interface{}{"type": "EnabledByModuleManager", "status": "Unknown"}},
+			want:       "Unknown",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := moduleStateFromConditions(tc.conditions); got != tc.want {
+				t.Fatalf("moduleStateFromConditions() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEffectiveCSINFSModuleStateUsesV2Status(t *testing.T) {
+	module := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "deckhouse.io/v1beta1",
+		"kind":       "Module",
+		"metadata":   map[string]interface{}{"name": ownerCSINFS},
+		"spec":       map[string]interface{}{"enabled": false},
+		"status":     map[string]interface{}{"enabled": true},
+	}}
+	client := fake.NewClientBuilder().WithObjects(module).Build()
+	k8sClient := hookK8sClient{Client: client}
+	dc := sdkmock.NewDependencyContainerMock(t)
+	dc.GetK8sClientMock.Set(func(_ ...pkg.KubernetesOption) (pkg.KubernetesClient, error) {
+		return k8sClient, nil
+	})
+	values := helpers.NewValues(map[string]interface{}{
+		"global": map[string]interface{}{"moduleV2Enabled": true},
+	})
+	input := helpers.NewInputBuilder(t).WithValues(values).WithDependencyContainer(dc).Build()
+
+	state, err := effectiveCSINFSModuleState(context.Background(), input)
+	if err != nil {
+		t.Fatalf("effectiveCSINFSModuleState() error = %v", err)
+	}
+	if state != moduleEnabled {
+		t.Fatalf("effectiveCSINFSModuleState() = %q, want %q", state, moduleEnabled)
+	}
+	if err := client.Delete(context.Background(), module); err != nil {
+		t.Fatal(err)
+	}
+	state, err = effectiveCSINFSModuleState(context.Background(), input)
+	if err != nil || state != "" {
+		t.Fatalf("absent csi-nfs: effectiveCSINFSModuleState() = %q, %v; want empty state and no error", state, err)
+	}
+}
+
+type hookK8sClient struct {
+	ctrlclient.Client
+}
+
+func (hookK8sClient) Dynamic() dynamic.Interface {
+	return nil
 }
