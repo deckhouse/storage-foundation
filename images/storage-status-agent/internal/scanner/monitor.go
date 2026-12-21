@@ -45,6 +45,16 @@ type Monitor struct {
 	fileSystem     fs.OS
 }
 
+// precompiledMatcher prevents the monitor and crawler from concurrently
+// recompiling the same rules when they start.
+type precompiledMatcher struct {
+	netlink.Matcher
+}
+
+func (m *precompiledMatcher) Compile() error {
+	return nil
+}
+
 // NewMonitor creates a new monitor instance
 func NewMonitor(log sdslogger.Logger, cfg *config.Config, listener MonitorListener, drbdEventsChan <-chan drbd.Event, fileSystem fs.OS) *Monitor {
 	return &Monitor{
@@ -78,7 +88,7 @@ func (m *Monitor) Start(ctx context.Context) error {
 
 	log.Debug("system socket connection succeeded")
 
-	matcher := &netlink.RuleDefinitions{
+	rules := &netlink.RuleDefinitions{
 		Rules: []netlink.RuleDefinition{
 			{
 				Env: map[string]string{
@@ -107,43 +117,24 @@ func (m *Monitor) Start(ctx context.Context) error {
 			},
 		},
 	}
+	if err := rules.Compile(); err != nil {
+		log.Error("Failed to compile udev rules", sdslogger.Err(err))
+		return err
+	}
+	matcher := &precompiledMatcher{Matcher: rules}
 
-	// Monitor usage [example](https://github.com/pilebones/go-udev/blob/master/netlink/conn_test.go)
-	// Buffered so the monitor goroutine can hand over the error it hits on the
-	// closed socket after Start has returned and nobody reads the channel.
+	// Buffered so a monitor error does not block shutdown while Start is returning.
 	udevMonitorErrors := make(chan error, 1)
 	udevMonitorQueue := make(chan netlink.UEvent)
-	udevMonitorQuit := udevMonitorConnection.Monitor(udevMonitorQueue, udevMonitorErrors, matcher)
+	monitorCtx, cancelMonitor := context.WithCancel(context.Background())
+	monitorStopped := make(chan struct{})
+	go func() {
+		defer close(monitorStopped)
+		udevMonitorConnection.MonitorWithContext(monitorCtx, udevMonitorQueue, udevMonitorErrors, matcher)
+	}()
 	defer func() {
-		if udevMonitorQuit != nil {
-			log.Trace("Closing monitor quit channel")
-			close(udevMonitorQuit)
-		}
-
-		if udevMonitorQueue != nil {
-			// TODO: we should fix [here](https://github.com/pilebones/go-udev/blob/master/netlink/conn.go#L175).
-			log.Trace("Not waiting for udev monitor finished")
-
-			// wait for monitor quits consuming errors
-			// before it's fixed we can't do that because monitor is not closing the channel
-			// loop:
-			// 	for {
-			// 		select {
-			// 		case err := <-udevMonitorErrors:
-			// 			if !errors.Is(err, ctx.Err()) {
-			// 				log.Error(err, "Monitor error received while exiting")
-			// 			}
-			// 		case _, opened := <-udevMonitorQueue:
-			// 			if !opened {
-			// 				break loop
-			// 			}
-			// 		}
-			// 	}
-		}
-
-		// The error channel stays open: the monitor goroutine is still running
-		// and sends to it once the connection is closed, so closing it here
-		// panics with "send on closed channel".
+		cancelMonitor()
+		<-monitorStopped
 	}()
 
 	log.Info("start to listen to events")
@@ -211,10 +202,6 @@ func (m *Monitor) Start(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			log.Info("context canceled, stopping monitor and crawler")
-			if udevMonitorQuit != nil {
-				close(udevMonitorQuit)
-				udevMonitorQuit = nil
-			}
 			if udevCrawlerQuit != nil {
 				close(udevCrawlerQuit)
 				udevCrawlerQuit = nil
@@ -225,9 +212,6 @@ func (m *Monitor) Start(ctx context.Context) error {
 				udevMonitorQueue = nil
 
 				close(udevMonitorErrors)
-
-				close(udevMonitorQuit)
-				udevMonitorQuit = nil
 
 				err := errors.New("EventChan has been closed when monitor udev event")
 				log.Error("unable to read from the event channel", sdslogger.Err(err))
