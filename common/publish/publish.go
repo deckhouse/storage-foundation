@@ -32,6 +32,12 @@ func EnsurePublicURL(ctx context.Context, client client.Client, reader client.Re
 	logger := log.FromContext(ctx)
 	logger.Info("Ensuring public URL")
 
+	// Checked before any object is created: without a public domain nothing can be published, and a
+	// headless Service made for it would only be left behind.
+	if _, err := publicDomainFromEnv(); err != nil {
+		return "", err
+	}
+
 	// Create or update the headless service
 	if err := EnsureHeadlessService(ctx, client, serviceCfg); err != nil {
 		logger.Error(err, "Failed to ensure headless service")

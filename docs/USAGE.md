@@ -650,12 +650,12 @@ Reasons of the DataExport `Ready` condition with `status: "False"`:
 | `TargetNotReady` | The snapshot target is not bound to a SnapshotContent of the `state-snapshotter` module yet, or that SnapshotContent has no data yet. | While the snapshot is being processed, wait until the `state-snapshotter` module sets `status.boundSnapshotContentName`. If the module skips the snapshot, it cannot be exported with DataExport. See [VolumeSnapshot fields added by the module](#volumesnapshot-fields-added-by-the-module). |
 | `PVConflict` | The PersistentVolume is already owned by another export, or its annotations are inconsistent. | See [Export is not published because of a PersistentVolume conflict](#export-is-not-published-because-of-a-persistentvolume-conflict). |
 | `DeploymentFailed` | The data transfer server could not be started. | Check the events and the controller logs. |
-| `PublishFailed` | The Service or Ingress for external access could not be created. | Check the events and the controller logs. |
+| `PublishFailed` | The Service or Ingress for external access could not be created. | If the message names `modules.publicDomainTemplate`, set it in the global ModuleConfig. Otherwise check the events and the controller logs. |
 | `CleanupFailed` | Temporary objects could not be removed after the transfer. | Check the events and the controller logs. |
 | `Expired` | The idle period set in `spec.ttl` elapsed. | Create a new DataExport. |
 
 The DataImport reasons that indicate a failure are `Failed`, `TargetFailed` (the target PVC or its volume could not be
-prepared or handed over), and `CleanupFailed`. The condition message names the cause.
+prepared or handed over), `PublishFailed`, and `CleanupFailed`. The condition message names the cause.
 
 {{< alert level="info" >}}
 Reading the controller logs requires cluster administrator permissions.

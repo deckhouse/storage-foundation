@@ -650,12 +650,12 @@ d8 k -n project get events --sort-by=.lastTimestamp
 | `TargetNotReady` | Снимок-цель ещё не привязан к SnapshotContent модуля `state-snapshotter` или у этого SnapshotContent ещё нет данных. | Пока снимок обрабатывается, дождитесь, когда модуль `state-snapshotter` заполнит `status.boundSnapshotContentName`. Если модуль пропускает снимок, экспортировать его через DataExport нельзя. См. [«Поля VolumeSnapshot, добавленные модулем»](#поля-volumesnapshot-добавленные-модулем). |
 | `PVConflict` | PersistentVolume уже принадлежит другому экспорту или его аннотации противоречивы. | См. [«Экспорт не публикуется из-за конфликта PersistentVolume»](#экспорт-не-публикуется-из-за-конфликта-persistentvolume). |
 | `DeploymentFailed` | Не удалось запустить сервер передачи данных. | Проверьте события и логи контроллера. |
-| `PublishFailed` | Не удалось создать Service или Ingress для внешнего доступа. | Проверьте события и логи контроллера. |
+| `PublishFailed` | Не удалось создать Service или Ingress для внешнего доступа. | Если в сообщении назван `modules.publicDomainTemplate`, задайте его в глобальном ModuleConfig. Иначе проверьте события и логи контроллера. |
 | `CleanupFailed` | Не удалось удалить временные объекты после передачи. | Проверьте события и логи контроллера. |
 | `Expired` | Истёк период бездействия из `spec.ttl`. | Создайте новый DataExport. |
 
 Причины DataImport, которые указывают на сбой: `Failed`, `TargetFailed` (не удалось подготовить или передать
-целевой PVC или его том) и `CleanupFailed`. Причина указана в сообщении условия.
+целевой PVC или его том), `PublishFailed` и `CleanupFailed`. Причина указана в сообщении условия.
 
 {{< alert level="info" >}}
 Для чтения логов контроллера нужны права администратора кластера.

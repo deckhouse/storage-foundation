@@ -66,7 +66,9 @@ Volume data is transferred as follows:
 1. The user creates a DataExport or DataImport of the `storage-foundation.deckhouse.io` API group in the namespace of
    the PVC, with the `d8 data` commands or a manifest.
 1. The data manager controller validates the object and starts a data transfer server for it in the module namespace.
-   If `spec.publish` is set, the controller also publishes the server outside the cluster.
+   If `spec.publish` is set, the controller also publishes the server outside the cluster. Publishing requires the
+   `modules.publicDomainTemplate` setting of the global ModuleConfig; without it the module still installs and serves
+   access from the cluster network, and a published object reports `Ready=False` with a message naming the setting.
 1. The object reports `Ready=True`, and its `status.url` and `status.publicURL` fields carry the addresses of the
    server. The client downloads or uploads data over HTTP.
 1. When the idle period set in `spec.ttl` elapses, the controller stops the server and later removes the object. An

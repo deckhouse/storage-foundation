@@ -18,6 +18,7 @@ package dataimport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -70,13 +71,78 @@ func TestMutateReadyByErr_PublicDomainNotConfigured(t *testing.T) {
 	_, err := publish.EnsureIngressResource(context.Background(), nil, nil, publish.IngressCfg{})
 	require.ErrorIs(t, err, publish.ErrPublicDomainNotConfigured)
 
-	mutateReadyByErr(di, err)
+	// ensurePublish wraps every publish error this way.
+	mutateReadyByErr(di, fmt.Errorf("%w: %w", ErrPublishFailed, err))
 
 	ready := meta.FindStatusCondition(di.Status.Conditions, string(common.ConditionReady))
 	require.NotNil(t, ready)
 	assert.Equal(t, metav1.ConditionFalse, ready.Status)
 	assert.Equal(t, string(common.ReasonPublishFailed), ready.Reason)
 	assert.Contains(t, ready.Message, publish.ErrPublicDomainNotConfigured.Error())
+}
+
+// Any publish failure, not only a missing public domain, reaches the user as Ready=False with the cause
+// in the message: otherwise a failing Ingress leaves the previous Ready condition, possibly True.
+func TestMutateReadyByErr_PublishFailed(t *testing.T) {
+	di := &dev1alpha1.DataImport{}
+
+	mutateReadyByErr(di, fmt.Errorf("%w: %w", ErrPublishFailed, errors.New("create ingress: forbidden")))
+
+	ready := meta.FindStatusCondition(di.Status.Conditions, string(common.ConditionReady))
+	require.NotNil(t, ready)
+	assert.Equal(t, metav1.ConditionFalse, ready.Status)
+	assert.Equal(t, string(common.ReasonPublishFailed), ready.Reason)
+	assert.Contains(t, ready.Message, "create ingress: forbidden")
+}
+
+// ensurePublish itself must mark every publish failure with ErrPublishFailed, so mutateReadyByErr turns
+// it into Ready=False/PublishFailed: a missing public domain and an API error alike, and neither terminal.
+func TestEnsurePublish_WrapsFailures(t *testing.T) {
+	scheme := reconcileScheme(t)
+	di := createPVCImport("imp-pub", common.ServerStateReady)
+	di.Spec.Publish = true
+
+	cases := []struct {
+		name   string
+		domain string
+		create func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error
+		cause  error
+	}{
+		{name: "no public domain", domain: "", cause: publish.ErrPublicDomainNotConfigured},
+		{
+			name:   "service create fails",
+			domain: "%s.example.com",
+			create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
+				return errors.New("create service: forbidden")
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("ingressPublicDomain", tc.domain)
+			b := fake.NewClientBuilder().WithScheme(scheme)
+			if tc.create != nil {
+				b = b.WithInterceptorFuncs(interceptor.Funcs{Create: tc.create})
+			}
+			c := b.Build()
+			r := &DataImportReconciler{Client: c, Reader: c, Config: &config.Options{ControllerNamespace: "d8"}}
+			r.names = common.NewNames(dev1alpha1.KindPVC, di.Name, di.Namespace, di.Name)
+			r.dataImport = di.DeepCopy()
+
+			err := r.ensurePublish(context.Background())
+			require.ErrorIs(t, err, ErrPublishFailed)
+			if tc.cause != nil {
+				require.ErrorIs(t, err, tc.cause)
+			}
+			require.NotErrorIs(t, err, ErrTerminal)
+
+			mutateReadyByErr(r.dataImport, err)
+			ready := meta.FindStatusCondition(r.dataImport.Status.Conditions, string(common.ConditionReady))
+			require.NotNil(t, ready)
+			assert.Equal(t, metav1.ConditionFalse, ready.Status)
+			assert.Equal(t, string(common.ReasonPublishFailed), ready.Reason)
+		})
+	}
 }
 
 // createPVCImport builds a CreatePVC DataImport keyed on the given name; the imported bytes land directly

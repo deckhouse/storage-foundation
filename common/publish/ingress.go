@@ -95,6 +95,16 @@ func PublicHost(template, subdomain string) (string, error) {
 	return strings.Replace(template, "%s", subdomain, 1), nil
 }
 
+// publicDomainFromEnv returns the public domain template the chart passes in ingressPublicDomain, or
+// ErrPublicDomainNotConfigured when the cluster has none.
+func publicDomainFromEnv() (string, error) {
+	publicDomain, exists := os.LookupEnv("ingressPublicDomain")
+	if !exists || strings.TrimSpace(publicDomain) == "" {
+		return "", ErrPublicDomainNotConfigured
+	}
+	return publicDomain, nil
+}
+
 // Ensures Ingress resource is created or updated
 // Returns:
 // - public URL of the Ingress resource
@@ -102,9 +112,9 @@ func EnsureIngressResource(ctx context.Context, cl client.Client, rd client.Read
 	logger := log.FromContext(ctx).WithValues("ingressNamespace", cfg.IngressName.Namespace, "ingressName", cfg.IngressName.Name)
 	logger.Info("Ensuring Ingress resource")
 
-	publicDomain, exists := os.LookupEnv("ingressPublicDomain")
-	if !exists || strings.TrimSpace(publicDomain) == "" {
-		return "", ErrPublicDomainNotConfigured
+	publicDomain, err := publicDomainFromEnv()
+	if err != nil {
+		return "", err
 	}
 
 	ingressClassName, ok := os.LookupEnv("ingressClassName")

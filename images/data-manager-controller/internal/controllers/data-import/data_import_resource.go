@@ -48,6 +48,9 @@ import (
 var (
 	ErrCleanupFailed = errors.New("cleanup failed")
 	ErrTargetFailed  = errors.New("target failed")
+	// ErrPublishFailed marks a failure to publish the import server outside the cluster, such as a
+	// cluster without a public domain. It is retryable: the publish succeeds once the cause is fixed.
+	ErrPublishFailed = errors.New("publish failed")
 	// ErrTerminal marks a reconcile error as un-retryable (bad spec, a failed capture, a malformed
 	// artifact). It is composed with a specific sentinel (e.g. ErrTargetFailed) so mutateReadyByErr still
 	// derives the Ready reason. The deferred block turns it into a terminal phase=Failed and stops
@@ -316,7 +319,7 @@ func mutateReadyByErr(dataImport *dev1alpha1.DataImport, reconcileErr error) {
 		reason = common.ReasonCleanupFailed
 	case errors.Is(reconcileErr, ErrTargetFailed):
 		reason = common.ReasonTargetFailed
-	case errors.Is(reconcileErr, publish.ErrPublicDomainNotConfigured):
+	case errors.Is(reconcileErr, ErrPublishFailed):
 		reason = common.ReasonPublishFailed
 	default:
 		return
@@ -1155,7 +1158,7 @@ func (r *DataImportReconciler) ensurePublish(ctx context.Context) error {
 		},
 		r.makeIngressCfg())
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrPublishFailed, err)
 	}
 
 	r.dataImport.Status.PublicURL = publicURL
