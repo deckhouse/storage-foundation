@@ -1,0 +1,29 @@
+date: "2026-12-22"
+
+summary: "В релизе появились доступные только для разработки проверки состояния хранилищ, улучшились публикация данных и очистка импорта, а диагностика и мониторинг стали информативнее."
+
+highlights:
+  - "Новая настройка `storageStatusEnabled` включает компонент проверки состояния хранилищ и его ресурсы доступности только на сборках для разработки."
+  - "Контроллеры передачи данных теперь устанавливаются без `modules.publicDomainTemplate`, а публикуемые ресурсы `DataExport` и `DataImport` сообщают о недоступности внешней публикации понятным условием `PublishFailed`."
+  - "Мониторинг томов стал шире, а диагностика `tlshd` и `tls-handshake-controller` — информативнее."
+
+new_features:
+  - "Компонент проверки состояния хранилищ теперь входит в модуль. Установите `storageStatusEnabled` на сборке Deckhouse для разработки, чтобы запустить агент на узлах и контроллер; на релизных сборках он остаётся выключенным. Модуль устанавливает CRD `VolumeAttachmentAvailability`, `DiskAvailability`, `VolumeGroupAvailability`, `StorageModuleAvailability`, `StorageClassNodeAvailability` и `StorageClassAvailability`. Активные проверки `StorageClass` по-прежнему управляются параметром `activeProbesEnabled`, а аннотация `storage-status.storage.deckhouse.io/skipProbe` позволяет исключить класс."
+  - "На узлах Deckhouse Engine модуль теперь поставляет подписанные системные расширения `iscsid` и `multipathd`."
+  - "Модуль `monitoring` теперь получает дашборды Grafana для распространённых снимков и ресурсов `VolumeCaptureRequest`."
+  - "Модуль поддерживает Module v2 в Deckhouse: когда он включён, роли управления модулем дают доступ к ресурсу `Module` `storage-foundation` вместо его `ModuleConfig`, а `tls-handshake-controller` читает настройки из этого ресурса."
+
+improvements:
+  - "Параметр модуля `logLevel` теперь управляет диагностикой `tlshd` и логами `tls-handshake-controller`. При `DEBUG` добавляются результаты рукопожатий kernel TLS, предупреждения TLS и сведения о загруженных сертификатах, а при `TRACE` — журнал рукопожатия GnuTLS. Параметр применяется без перезапуска `tlshd`."
+  - "Алерты `PersistentVolumeFilesystemIsRO`, `PersistentVolumeFilesystemErrors` и `PersistentVolumeFilesystemShutdown` теперь содержат под и `PersistentVolumeClaim` для томов во всех пространствах имён."
+
+fixes:
+  - "`DataImport` теперь сообщает о любой ошибке внешней публикации условием `Ready=False` с причиной `PublishFailed`. Без `modules.publicDomainTemplate` модуль по-прежнему устанавливается, внутренние передачи работают, а публикация завершается сообщением об отсутствующем параметре вместо оставшегося без использования headless Service."
+  - "Удаление целевого `PersistentVolumeClaim` любого завершённого или истёкшего `DataImport` с `mode: CreatePVC` теперь сразу снимает финализатор импорта, поэтому импорт и его пространство имён можно удалить."
+  - "Поле `DataExport.spec.targetRef` теперь проверяется на уровне CRD и запрещает указывать кластерный `VolumeSnapshotContent`; вместо него нужно указывать ресурс снимка в пространстве имён."
+
+security:
+  - "Зависимости Go с известными уязвимостями обновлены в образах и хуках модуля, а исключение уязвимости контроллера приведено в соответствие с исправленной версией `golang.org/x/crypto`."
+
+docs:
+  - "Для поддерживаемых версий Deckhouse и сборок для разработки добавлены русские обоснования исключений политик безопасности."

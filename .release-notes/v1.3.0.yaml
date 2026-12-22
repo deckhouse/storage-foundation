@@ -1,0 +1,29 @@
+date: "2026-12-22"
+
+summary: "This release adds development-only storage health checks, improves data publishing and import cleanup, and expands diagnostics and monitoring."
+
+highlights:
+  - "The new `storageStatusEnabled` setting enables the development-only storage status component and its availability resources on development builds."
+  - "Data transfer controllers now install without `modules.publicDomainTemplate`, while published `DataExport` and `DataImport` resources report a clear `PublishFailed` condition when external publishing is unavailable."
+  - "The module provides broader volume monitoring and more useful `tlshd` and `tls-handshake-controller` diagnostics."
+
+new_features:
+  - "The storage status component is now part of the module. Set `storageStatusEnabled` on a development build to run its node agent and controller; release builds keep it disabled. The module installs the `VolumeAttachmentAvailability`, `DiskAvailability`, `VolumeGroupAvailability`, `StorageModuleAvailability`, `StorageClassNodeAvailability` and `StorageClassAvailability` CRDs. Active `StorageClass` probes remain controlled by `activeProbesEnabled`, and the `storage-status.storage.deckhouse.io/skipProbe` annotation can exclude a class."
+  - "On Deckhouse Engine nodes, the module now supplies signed `iscsid` and `multipathd` system extensions."
+  - "The monitoring module now receives Grafana dashboards for propagated snapshots and `VolumeCaptureRequest` resources."
+  - "The module supports Deckhouse Module v2: when Deckhouse enables it, the module management roles grant access to the `storage-foundation` `Module` resource instead of its `ModuleConfig`, and `tls-handshake-controller` reads its settings from that resource."
+
+improvements:
+  - "The module `logLevel` setting now controls `tlshd` diagnostics and `tls-handshake-controller` logs. `DEBUG` adds kernel TLS handshake results, alerts and loaded certificate details; `TRACE` also enables the GnuTLS handshake log. The setting is applied without restarting `tlshd`."
+  - "The volume filesystem alerts `PersistentVolumeFilesystemIsRO`, `PersistentVolumeFilesystemErrors` and `PersistentVolumeFilesystemShutdown` now include the Pod and `PersistentVolumeClaim` for volumes in every namespace."
+
+fixes:
+  - "A `DataImport` now reports every external publishing failure as `Ready=False` with reason `PublishFailed`. Without `modules.publicDomainTemplate`, the module still installs, internal transfers work, and publishing fails with a message naming the missing setting instead of leaving an unused headless Service."
+  - "Deleting the target `PersistentVolumeClaim` of any completed or expired `DataImport` with `mode: CreatePVC` now releases the import finalizer promptly, so the import and its namespace can be deleted."
+  - "`DataExport.spec.targetRef` now rejects a bare cluster-scoped `VolumeSnapshotContent` through CRD validation; users must reference a namespaced snapshot resource."
+
+security:
+  - "Go dependencies with known vulnerabilities were updated across the module images and hooks, and the controller vulnerability exemption was updated to match the fixed `golang.org/x/crypto` version."
+
+docs:
+  - "Security policy exception justifications now have Russian descriptions on supported Deckhouse versions and development builds."
