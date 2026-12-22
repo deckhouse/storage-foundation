@@ -25,6 +25,10 @@ import:
     before: install
 mount:
 {{ include "mount points for golang builds" . }}
+{{- if eq .SVACE_ENABLED "true" }}
+secrets:
+{{ include "ssdlc.svace.secrets" . }}
+{{- end }}
 shell:
   setup:
     - cd /src/images/{{ $.ImageName }}

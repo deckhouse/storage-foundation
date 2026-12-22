@@ -45,6 +45,9 @@ mount:
 secrets:
 - id: GOPROXY
   value: {{ .GOPROXY }}
+{{- if eq .SVACE_ENABLED "true" }}
+{{ include "ssdlc.svace.secrets" . }}
+{{- end }}
 
 shell:
   setup:

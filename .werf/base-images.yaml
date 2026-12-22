@@ -10,13 +10,6 @@
 
 {{- $_ := set . "Images" $baseImages }}
 ---
-image: base/vex
-from: {{ index $.Images "builder/distroless" }}
-final: false
-shell:
-  install:
-    - pm install coreutils ca-certificates cosign=2.6.6 jq curl bash
----
 image: fuzz-golang-toolchain
 from: {{ index $.Images "builder/golang" }}
 final: false

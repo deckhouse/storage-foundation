@@ -122,12 +122,9 @@ func TestControllerImage_CarriesItsOwnVEXAttestation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the image build definition: %v", err)
 	}
-	if !strings.Contains(string(build), `include "vex mitigation"`) {
-		t.Fatal("the controller image build does not attach a VEX attestation, so the predicate next to it is never used")
-	}
-	const wantAddressee = `include "vex mitigation" (list $ $.ImageName)`
-	if !strings.Contains(string(build), wantAddressee) {
-		t.Fatalf("the attestation is not attached to this image itself; the build must contain %s", wantAddressee)
+	const wantBinding = `vex: images/controller/known_vulnerabilities.vex`
+	if !strings.Contains(string(build), wantBinding) {
+		t.Fatalf("the controller image must reference its VEX document: %s", wantBinding)
 	}
 }
 

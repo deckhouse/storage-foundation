@@ -45,6 +45,9 @@ mount:
 secrets:
 - id: GOPROXY
   value: {{ .GOPROXY }}
+{{- if eq .SVACE_ENABLED "true" }}
+{{ include "ssdlc.svace.secrets" . }}
+{{- end }}
 
 shell:
   install:
@@ -66,6 +69,7 @@ shell:
 
 ---
 image: {{ .ModuleNamePrefix }}{{ .ImageName }}
+vex: images/snapshot-controller/known_vulnerabilities.vex
 from: {{ index $.Images "base/distroless" }}
 import:
   - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-golang-artifact
@@ -76,11 +80,3 @@ import:
 imageSpec:
   config:
     entrypoint: ["/{{ $.ImageName }}"]
-
-{{- /*
-Attach an OpenVEX attestation to the snapshot-controller image so trivy
-suppresses the unfixable golang.org/x/crypto/openpgp advisory (GO-2026-5932)
-reported against the snapshot-controller binary. Predicate:
-/images/snapshot-controller/known_vulnerabilities.vex (per the "vex mitigation" template).
-*/ -}}
-{{- include "vex mitigation" (list $ $.ImageName) }}

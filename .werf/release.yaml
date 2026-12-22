@@ -23,14 +23,14 @@ shell:
     - pm install yq
   install:
     - |
-      yq -n '.version = "{{ env "MODULES_MODULE_TAG" }}"' -o=json > version.json
+      yq -n '.version = "{{ env "SSDLC_MODULE_TAG" (env "MODULES_MODULE_TAG" "") }}"' -o=json > version.json
     - |
       # changelog.yaml is what DKP reads out of the release image into
       # ModuleRelease.spec.changelog, and Console renders from there. Since the move to the
       # sectioned format the source is the locale pair under .release-notes/, and both
       # locales are shipped under `en` and `ru`; versions released before that move keep
       # their flat CHANGELOG file.
-      TAG="{{ env "MODULES_MODULE_TAG" "local" }}"
+      TAG="{{ env "SSDLC_MODULE_TAG" (env "MODULES_MODULE_TAG" "local") }}"
       EN=".release-notes/${TAG}.yaml"
       RU=".release-notes/${TAG}.ru.yaml"
       LEGACY="CHANGELOG/${TAG}.yml"
@@ -63,10 +63,15 @@ shell:
             exit 1
             ;;
         esac
-        : > /changelog.yaml
+        yq -n '{"version": "{{ env "SSDLC_MODULE_TAG" (env "MODULES_MODULE_TAG" "local") }}", "module": "storage-foundation", "development": true}' > /changelog.yaml
       fi
 ---
 image: release-channel-version
+imageSpec:
+  config:
+    labels:
+      io.deckhouse.package.type: Module
+      io.deckhouse.package.version: '{{ env "SSDLC_MODULE_TAG" (env "MODULES_MODULE_TAG" "local") }}'
 from: scratch
 git:
   - add: /
@@ -77,6 +82,7 @@ git:
       - openapi
     excludePaths:
       - docs/internal
+    stageDependencies: {setup: []}
 import:
   - image: release-channel-version-artifact
     add: /

@@ -51,8 +51,13 @@ shell:
 # Bundle image, stored in your.registry.io/modules/<module-name>:<semver>
 ---
 image: bundle
+vex: known_vulnerabilities.vex
 from: scratch
 import:
+  - image: release-channel-version-artifact
+    add: /changelog.yaml
+    to: /changelog.yaml
+    after: setup
   # Rendering .werf/images-digests.yaml is required!
   - image: images-digests
     add: /images_digests.json
@@ -92,9 +97,4 @@ git:
       - templates
       - Chart.yaml
       - module.yaml
-
-# Attach an OpenVEX attestation to the bundle image so trivy suppresses the
-# unfixable golang.org/x/crypto/openpgp advisory (GO-2026-5932) that would
-# otherwise be reported against the go-hooks binary embedded at /hooks/go-hooks.
-# Predicate: /known_vulnerabilities.vex (repo root, per the "vex mitigation" template).
-{{- include "vex mitigation" (list $ "bundle") }}
+    stageDependencies: {setup: []}
