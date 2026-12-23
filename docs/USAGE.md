@@ -294,6 +294,27 @@ spec:
     name: data
 ```
 
+For any target other than a PVC, also set the API group of the object in `spec.targetRef.group`:
+
+| `kind` | `group` |
+|---|---|
+| PersistentVolumeClaim | Not set |
+| VolumeSnapshot | `snapshot.storage.k8s.io` |
+| VirtualDisk, VirtualDiskSnapshot | `virtualization.deckhouse.io` |
+
+For example, to export the VirtualDisk `disk`:
+
+```yaml
+  targetRef:
+    group: virtualization.deckhouse.io
+    kind: VirtualDisk
+    name: disk
+```
+
+Without the group, the DataExport does not find the target: its `Ready` condition has the `TargetNotFound` reason and
+a message with `CRD not installed?`, even if the CRD is installed. The target cannot be changed in an existing
+DataExport, so delete it and create a new one with the group.
+
 Save the manifest as `dataexport.yaml`, apply it, and check the DataExport status:
 
 ```bash
@@ -669,7 +690,7 @@ Reasons of the DataExport `Ready` condition with `status: "False"`:
 | Reason | Meaning | What to do |
 |---|---|---|
 | `ValidationFailed` | The spec or the target did not pass validation: the target kind is not supported, a cluster-scoped VolumeSnapshotContent is referenced, the PVC is not `Bound`, or the PVC is in use. | Correct the spec or release the PVC. The message names the cause. |
-| `TargetNotFound` | The target object does not exist, or its CRD is not installed. | Check `spec.targetRef` and the target object. |
+| `TargetNotFound` | The target object does not exist, its CRD is not installed, or `spec.targetRef.group` is missing or wrong. | Check `spec.targetRef`, including `group`, and the target object. |
 | `TargetNotReady` | The snapshot target is not bound to a SnapshotContent of the `state-snapshotter` module yet, or that SnapshotContent has no data yet. | While the snapshot is being processed, wait until the `state-snapshotter` module sets `status.boundSnapshotContentName`. If the module skips the snapshot, it cannot be exported with DataExport. See [VolumeSnapshot fields added by the module](#volumesnapshot-fields-added-by-the-module). |
 | `PVConflict` | The PersistentVolume is already owned by another export, or its annotations are inconsistent. | See [Export is not published because of a PersistentVolume conflict](#export-is-not-published-because-of-a-persistentvolume-conflict). |
 | `DeploymentFailed` | The data transfer server could not be started. | Check the events and the controller logs. |
