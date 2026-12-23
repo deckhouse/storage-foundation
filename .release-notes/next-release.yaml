@@ -1,3 +1,6 @@
 date: "2026-xx-xx"
 summary: ""
 highlights: []
+
+fixes:
+  - "Starting with Deckhouse 1.80, the `admission-policy-engine` module denies Pods that violate the Restricted Pod Security Standard in the `d8-*` namespaces, and `tlshd` did not start there. The module now creates the `tlshd` `SecurityPolicyException` together with the DaemonSet. Without the `SecurityPolicyException` API in the cluster, the module installs as before."

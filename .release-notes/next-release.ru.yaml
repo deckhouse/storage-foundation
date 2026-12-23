@@ -1,3 +1,6 @@
 date: "2026-xx-xx"
 summary: ""
 highlights: []
+
+fixes:
+  - "Начиная с Deckhouse 1.80 модуль `admission-policy-engine` отклоняет в пространствах имён `d8-*` поды, нарушающие стандарт безопасности подов Restricted, и `tlshd` там не запускался. Теперь модуль создаёт исключение `SecurityPolicyException` `tlshd` вместе с DaemonSet. Если в кластере нет API `SecurityPolicyException`, модуль устанавливается как раньше."

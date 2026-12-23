@@ -18,6 +18,9 @@ spec:
     metadata:
       labels:
         app: tlshd
+        {{- if include "helm_lib_api_version_exists" (list . "deckhouse.io/v1alpha1/SecurityPolicyException") }}
+        security.deckhouse.io/security-policy-exception: tlshd
+        {{- end }}
       annotations:
         prometheus.deckhouse.io/port: "14219"
         prometheus.deckhouse.io/path: "/metrics"
@@ -42,6 +45,9 @@ spec:
             readOnlyRootFilesystem: true
             runAsUser: 0
             runAsGroup: 0
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: POD_NAMESPACE
               valueFrom: {fieldRef: {fieldPath: metadata.namespace}}

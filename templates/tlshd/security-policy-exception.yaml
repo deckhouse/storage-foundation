@@ -1,0 +1,126 @@
+{{- $speDeckhouseVersion := ($.Values.global | default dict).deckhouseVersion | default $.Values.deckhouseVersion | default "" | toString }}
+{{- $speSupportsRussianJustification := or
+      (eq $speDeckhouseVersion "dev")
+      (and (regexMatch "^v?[0-9]+[.][0-9]+([.][0-9]+)?$" $speDeckhouseVersion) (semverCompare ">=1.79.0" $speDeckhouseVersion)) }}
+{{- if and .Values.storageFoundation.internal.hasReadyCA .Values.storageFoundation.internal.hasActiveTLSHandshakeOwner (include "helm_lib_api_version_exists" (list . "deckhouse.io/v1alpha1/SecurityPolicyException")) }}
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: SecurityPolicyException
+metadata:
+  name: tlshd
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "tlshd")) | nindent 2 }}
+spec:
+  network:
+    hostNetwork:
+      allowedValue: true
+      metadata:
+        description: |
+          Allow host network access for tlshd.
+          The kernel hands a TLS handshake over to a daemon in the network namespace of the connection, and the storage mounts of the node are made in the host network namespace.
+        {{- if $speSupportsRussianJustification }}
+        descriptionRu: |-
+          Контейнер `tlshd` работает в сети узла. Ядро передаёт рукопожатие TLS процессу в том сетевом
+          пространстве имён, в котором открыто соединение, а подключения узла к хранилищам открываются в
+          сетевом пространстве имён узла.
+        {{- end }}
+    hostPorts:
+      - port: 14219
+        protocol: TCP
+        metadata:
+          description: |
+            Port 14219 of the tlshd container, bound on the node because the Pod runs in the host network. It serves the metrics for Prometheus and the kubelet health probes.
+          {{- if $speSupportsRussianJustification }}
+          descriptionRu: |-
+            Порт 14219 контейнера `tlshd` открывается на узле, поскольку под работает в сети узла. Через него
+            Prometheus собирает метрики, а `kubelet` проверяет состояние контейнера.
+          {{- end }}
+  securityContext:
+    privileged:
+      allowedValue: true
+      metadata:
+        description: |
+          Allow privileged mode for the tlshd container.
+          tlshd accepts the handshake requests of the kernel over generic netlink, which the kernel allows only with CAP_NET_ADMIN on the node, and completes the handshakes on the sockets the kernel passes to it.
+        {{- if $speSupportsRussianJustification }}
+        descriptionRu: |-
+          Контейнер `tlshd` запускается в привилегированном режиме. Он принимает от ядра запросы на рукопожатие
+          через generic netlink, что ядро разрешает только с `CAP_NET_ADMIN` на узле, и выполняет рукопожатия
+          на сокетах, которые передаёт ядро.
+        {{- end }}
+    allowPrivilegeEscalation:
+      allowedValue: true
+      metadata:
+        description: |
+          Allow privilege escalation for the tlshd container.
+          It runs privileged, and a privileged container always runs with privilege escalation allowed.
+        {{- if $speSupportsRussianJustification }}
+        descriptionRu: |-
+          Контейнер `tlshd` привилегированный, а для привилегированного контейнера повышение привилегий всегда
+          разрешено.
+        {{- end }}
+    runAsUser:
+      allowedValues:
+        - 0
+      metadata:
+        description: |
+          Allow running as root (UID 0) for tlshd.
+          The lock file on the node and the client key from the runtime Secret belong to root and have mode 0600.
+        {{- if $speSupportsRussianJustification }}
+        descriptionRu: |-
+          Контейнер `tlshd` запускается с `UID 0`. Файл блокировки на узле и клиентский ключ из секрета принадлежат
+          `root` и имеют права `0600`.
+        {{- end }}
+    runAsNonRoot:
+      allowedValue: false
+      metadata:
+        description: |
+          Allow running as root for tlshd, for the same reason as runAsUser 0.
+        {{- if $speSupportsRussianJustification }}
+        descriptionRu: |-
+          Контейнер `tlshd` запускается от имени `root` по той же причине, что и с `UID 0`.
+        {{- end }}
+  volumes:
+    types:
+      allowedValues:
+        - hostPath
+      metadata:
+        description: |
+          Allow hostPath volumes for tlshd, for the lock directory and the kernel configuration of the node only.
+        {{- if $speSupportsRussianJustification }}
+        descriptionRu: |-
+          Контейнер `tlshd` монтирует тома `hostPath` только для директории блокировок и конфигурации ядра узла.
+        {{- end }}
+    hostPath:
+      allowedValues:
+        - path: /run/lock
+          readOnly: false
+          metadata:
+            description: |
+              The lock directory of the node, where tlshd holds deckhouse-tlshd.lock so that only one instance serves the handshakes of the node.
+            {{- if $speSupportsRussianJustification }}
+            descriptionRu: |-
+              Директория блокировок узла. `tlshd` удерживает в ней файл `deckhouse-tlshd.lock`, чтобы рукопожатия
+              на узле обслуживал только один экземпляр.
+            {{- end }}
+        - path: /boot
+          readOnly: true
+          metadata:
+            description: |
+              The boot directory of the node, where tlshd reads the configuration of the running kernel to find out whether it supports the TLS handshake.
+            {{- if $speSupportsRussianJustification }}
+            descriptionRu: |-
+              Загрузочная директория узла. `tlshd` читает из неё конфигурацию запущенного ядра, чтобы определить,
+              поддерживает ли оно рукопожатие TLS.
+            {{- end }}
+        - path: /lib/modules
+          readOnly: true
+          metadata:
+            description: |
+              The kernel module directory of the node, where some distributions keep the configuration of the kernel instead of /boot.
+            {{- if $speSupportsRussianJustification }}
+            descriptionRu: |-
+              Директория модулей ядра узла. В некоторых дистрибутивах конфигурация ядра находится в ней, а не
+              в `/boot`.
+            {{- end }}
+{{- end }}
