@@ -691,6 +691,7 @@ d8 k -n project get events --sort-by=.lastTimestamp
 |---|---|---|
 | `ValidationFailed` | Спецификация или целевой объект не прошли проверку: неподдерживаемый вид цели, ссылка на cluster-wide-ресурс VolumeSnapshotContent, PVC не в состоянии `Bound` или PVC используется. | Исправьте спецификацию или освободите PVC. Причина указана в сообщении. |
 | `TargetNotFound` | Целевой объект не существует, его CRD не установлен либо поле `spec.targetRef.group` не заполнено или заполнено неверно. | Проверьте `spec.targetRef`, включая `group`, и целевой объект. |
+| `TargetFailed` | Данные снимка нельзя восстановить для экспорта: StorageClass, с которого сделан снимок, больше не существует. | Снова создайте StorageClass, указанный в сообщении, затем создайте новый DataExport. |
 | `TargetNotReady` | Снимок-цель ещё не привязан к SnapshotContent модуля `state-snapshotter` или у этого SnapshotContent ещё нет данных. | Пока снимок обрабатывается, дождитесь, когда модуль `state-snapshotter` заполнит `status.boundSnapshotContentName`. Если модуль пропускает снимок, экспортировать его через DataExport нельзя. См. [«Поля VolumeSnapshot, добавленные модулем»](#поля-volumesnapshot-добавленные-модулем). |
 | `PVConflict` | PersistentVolume уже принадлежит другому экспорту или его аннотации противоречивы. | См. [«Экспорт не публикуется из-за конфликта PersistentVolume»](#экспорт-не-публикуется-из-за-конфликта-persistentvolume). |
 | `DeploymentFailed` | Не удалось запустить сервер передачи данных. | Проверьте события и логи контроллера. |

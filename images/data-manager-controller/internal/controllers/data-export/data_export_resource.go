@@ -132,6 +132,7 @@ var dataExportRequestAnnotationKeys = []string{
 // making controller behavior explicit and testable.
 var (
 	ErrTargetNotFound   = errors.New("target not found")
+	ErrTargetFailed     = errors.New("target failed")
 	ErrTargetNotReady   = errors.New("target not ready")
 	ErrPVConflict       = errors.New("pv conflict")
 	ErrDeploymentFailed = errors.New("deployment failed")
@@ -394,6 +395,8 @@ func mutateReadyByErr(dataExport *dev1alpha1.DataExport, reconcileErr error) {
 		reason = ReasonCleanupFailed
 	case errors.Is(reconcileErr, ErrTargetNotFound):
 		reason = ReasonTargetNotFound
+	case errors.Is(reconcileErr, ErrTargetFailed):
+		reason = ReasonTargetFailed
 	case errors.Is(reconcileErr, ErrPVConflict):
 		reason = ReasonPVConflict
 	case errors.Is(reconcileErr, ErrTargetNotReady):

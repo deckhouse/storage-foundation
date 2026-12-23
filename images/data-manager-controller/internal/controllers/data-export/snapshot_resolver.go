@@ -343,7 +343,8 @@ func (r *DataexportReconciler) deleteVolumeRestoreRequest(ctx context.Context, _
 
 // volumeRestoreRequestVerified reports whether the storage-foundation controller has accepted the source
 // of the export's VolumeRestoreRequest (SourceVerified=True for its current generation). A request the
-// controller refused as ForeignSource is a terminal failure of the export.
+// controller refused as ForeignSource, or whose StorageClass does not exist, is a terminal failure of the
+// export.
 func (r *DataexportReconciler) volumeRestoreRequestVerified(ctx context.Context, name string) (bool, error) {
 	u, err := r.Dynamic.Resource(volumeRestoreRequestGVR).Namespace(r.Config.ControllerNamespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
@@ -361,6 +362,10 @@ func (r *DataexportReconciler) volumeRestoreRequestVerified(ctx context.Context,
 		if ready.Reason == dev1alpha1.ConditionReasonForeignSource {
 			return false, fmt.Errorf("%w: %w: the snapshot data cannot be exported: VolumeRestoreRequest %s refused its source: %s",
 				ErrTerminal, ErrTargetNotFound, name, ready.Message)
+		}
+		if ready.Reason == dev1alpha1.ConditionReasonStorageClassNotFound {
+			return false, fmt.Errorf("%w: %w: the snapshot data cannot be restored for the export: %s",
+				ErrTerminal, ErrTargetFailed, ready.Message)
 		}
 		return false, fmt.Errorf("VolumeRestoreRequest %s failed (%s): %s: %w", name, ready.Reason, ready.Message, ErrTargetNotReady)
 	}

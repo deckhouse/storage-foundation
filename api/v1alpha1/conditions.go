@@ -59,4 +59,7 @@ const (
 	ConditionReasonModuleNamespace = "ModuleNamespace"
 	// ConditionReasonForeignSource indicates the restore source does not belong to the namespace of the request
 	ConditionReasonForeignSource = "ForeignSource"
+	// ConditionReasonStorageClassNotFound indicates the StorageClass of the restore target does not exist.
+	// Ready=Unknown with this reason is the wait for the class to appear, Ready=False is the final refusal
+	ConditionReasonStorageClassNotFound = "StorageClassNotFound"
 )

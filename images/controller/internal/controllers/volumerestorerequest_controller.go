@@ -41,6 +41,10 @@ const (
 	// restorePollInterval is the interval for polling target PVC status during restore
 	// VRR controller polls PVC to check if external-provisioner has created and bound it
 	restorePollInterval = 5 * time.Second
+
+	// storageClassMissingGrace is how long the StorageClass of the restore target may be missing before the
+	// request fails: the class may be created right after the request, or be re-created with other parameters
+	storageClassMissingGrace = time.Minute
 )
 
 // VolumeRestoreRequestController reconciles VolumeRestoreRequest objects
@@ -292,10 +296,7 @@ func (r *VolumeRestoreRequestController) processVolumeSnapshotContentRestore(
 	targetPVC := &corev1.PersistentVolumeClaim{}
 	if err := r.Get(ctx, client.ObjectKey{Namespace: vrr.Namespace, Name: vrr.Spec.PvcTemplate.Name}, targetPVC); err != nil {
 		if apierrors.IsNotFound(err) {
-			// Target PVC doesn't exist yet - external-provisioner hasn't created it
-			// Requeue to wait for external-provisioner
-			l.Info("Target PVC not found yet, waiting for external-provisioner", "namespace", vrr.Namespace, "name", vrr.Spec.PvcTemplate.Name)
-			return ctrl.Result{RequeueAfter: restorePollInterval}, nil
+			return r.waitForTargetPVC(ctx, vrr)
 		}
 		return ctrl.Result{}, fmt.Errorf("failed to check target PVC: %w", err)
 	}
@@ -380,10 +381,7 @@ func (r *VolumeRestoreRequestController) processPersistentVolumeRestore(
 	targetPVC := &corev1.PersistentVolumeClaim{}
 	if err := r.Get(ctx, client.ObjectKey{Namespace: vrr.Namespace, Name: vrr.Spec.PvcTemplate.Name}, targetPVC); err != nil {
 		if apierrors.IsNotFound(err) {
-			// Target PVC doesn't exist yet - external-provisioner hasn't created it
-			// Requeue to wait for external-provisioner
-			l.Info("Target PVC not found yet, waiting for external-provisioner", "namespace", vrr.Namespace, "name", vrr.Spec.PvcTemplate.Name)
-			return ctrl.Result{RequeueAfter: restorePollInterval}, nil
+			return r.waitForTargetPVC(ctx, vrr)
 		}
 		return ctrl.Result{}, fmt.Errorf("failed to check target PVC: %w", err)
 	}

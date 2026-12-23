@@ -43,6 +43,18 @@ import (
 // TestVolumeRestoreRequest is part of the unified test suite
 // All controller tests are run together via TestControllers to avoid Ginkgo "Rerunning Suite" error
 
+// staleVolumeListClient is a cache that has not received any PersistentVolume yet.
+type staleVolumeListClient struct {
+	client.Client
+}
+
+func (c staleVolumeListClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, ok := list.(*corev1.PersistentVolumeList); ok {
+		return nil
+	}
+	return c.Client.List(ctx, list, opts...)
+}
+
 var _ = Describe("VolumeRestoreRequest", func() {
 	var (
 		ctx    context.Context
@@ -296,6 +308,144 @@ var _ = Describe("VolumeRestoreRequest", func() {
 			unchangedVRR := &storagev1alpha1.VolumeRestoreRequest{}
 			Expect(client.Get(ctx, types.NamespacedName{Name: "test-vrr", Namespace: "default"}, unchangedVRR)).To(Succeed())
 			Expect(unchangedVRR.Status.CompletionTimestamp).To(Equal(finalVRR.Status.CompletionTimestamp))
+		})
+	})
+
+	Describe("Restore into a StorageClass that does not exist", func() {
+		const className = "gone"
+
+		reconcileRequest := reconcile.Request{NamespacedName: types.NamespacedName{Name: "test-vrr-sc", Namespace: "default"}}
+
+		createVRR := func(sourceKind string) *storagev1alpha1.VolumeRestoreRequest {
+			if sourceKind == SourceKindPersistentVolume {
+				createPV("test-source")
+			} else {
+				createReadyVSC("test-source")
+			}
+			vrr := &storagev1alpha1.VolumeRestoreRequest{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-vrr-sc", Namespace: "default", UID: types.UID("vrr-uid-sc")},
+				Spec: storagev1alpha1.VolumeRestoreRequestSpec{
+					SourceRef: storagev1alpha1.ObjectReference{Kind: sourceKind, Name: "test-source"},
+					PvcTemplate: storagev1alpha1.PersistentVolumeClaimTemplateSpec{
+						PersistentVolumeClaimTemplateMetadata: storagev1alpha1.PersistentVolumeClaimTemplateMetadata{Name: "restored-pvc-sc"},
+						PersistentVolumeClaimSpec:             storagev1alpha1.PersistentVolumeClaimSpec{StorageClassName: ptr.To(className)},
+					},
+				},
+			}
+			Expect(client.Create(ctx, vrr)).To(Succeed())
+			return vrr
+		}
+
+		createClass := func() *storagev1.StorageClass {
+			sc := &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: className}, Provisioner: "test-driver"}
+			Expect(client.Create(ctx, sc)).To(Succeed())
+			return sc
+		}
+
+		readStatus := func() storagev1alpha1.VolumeRestoreRequestStatus {
+			vrr := &storagev1alpha1.VolumeRestoreRequest{}
+			Expect(client.Get(ctx, reconcileRequest.NamespacedName, vrr)).To(Succeed())
+			return vrr.Status
+		}
+
+		expireGrace := func() {
+			vrr := &storagev1alpha1.VolumeRestoreRequest{}
+			Expect(client.Get(ctx, reconcileRequest.NamespacedName, vrr)).To(Succeed())
+			ready := getCondition(vrr.Status.Conditions, storagev1alpha1.ConditionTypeReady)
+			Expect(ready).NotTo(BeNil())
+			ready.LastTransitionTime = metav1.NewTime(time.Now().Add(-storageClassMissingGrace - time.Second))
+			Expect(client.Status().Update(ctx, vrr)).To(Succeed())
+		}
+
+		for _, sourceKind := range []string{SourceKindVolumeSnapshotContent, SourceKindPersistentVolume} {
+			It("should wait for the class first and then fail the request, source "+sourceKind, func() {
+				vrr := createVRR(sourceKind)
+
+				result, err := reconcileUntilObjectKeeperReady(reconcileRequest, vrr.UID)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.RequeueAfter).To(Equal(restorePollInterval))
+				status := readStatus()
+				ready := getCondition(status.Conditions, storagev1alpha1.ConditionTypeReady)
+				Expect(ready).NotTo(BeNil())
+				Expect(ready.Status).To(Equal(metav1.ConditionUnknown))
+				Expect(ready.Reason).To(Equal(storagev1alpha1.ConditionReasonStorageClassNotFound))
+				Expect(status.CompletionTimestamp).To(BeNil())
+
+				expireGrace()
+				result, err = ctrl.Reconcile(ctx, reconcileRequest)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.RequeueAfter).To(BeZero())
+				status = readStatus()
+				ready = getCondition(status.Conditions, storagev1alpha1.ConditionTypeReady)
+				Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+				Expect(ready.Reason).To(Equal(storagev1alpha1.ConditionReasonStorageClassNotFound))
+				Expect(ready.Message).To(ContainSubstring(className))
+				Expect(status.CompletionTimestamp).NotTo(BeNil())
+			})
+		}
+
+		It("should go on when the class appears, and start the wait anew when it disappears again", func() {
+			vrr := createVRR(SourceKindVolumeSnapshotContent)
+			_, err := reconcileUntilObjectKeeperReady(reconcileRequest, vrr.UID)
+			Expect(err).NotTo(HaveOccurred())
+			expireGrace()
+
+			sc := createClass()
+			result, err := ctrl.Reconcile(ctx, reconcileRequest)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(restorePollInterval))
+			Expect(getCondition(readStatus().Conditions, storagev1alpha1.ConditionTypeReady)).To(BeNil())
+			Expect(getCondition(readStatus().Conditions, storagev1alpha1.ConditionTypeSourceVerified)).NotTo(BeNil())
+
+			Expect(client.Delete(ctx, sc)).To(Succeed())
+			result, err = ctrl.Reconcile(ctx, reconcileRequest)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(restorePollInterval))
+			Expect(getCondition(readStatus().Conditions, storagev1alpha1.ConditionTypeReady).Status).To(Equal(metav1.ConditionUnknown))
+		})
+
+		It("should not fail the request once the provisioner has created the volume", func() {
+			vrr := createVRR(SourceKindVolumeSnapshotContent)
+			_, err := reconcileUntilObjectKeeperReady(reconcileRequest, vrr.UID)
+			Expect(err).NotTo(HaveOccurred())
+			expireGrace()
+
+			pv := createPV("restored-volume")
+			pv.Spec.ClaimRef = &corev1.ObjectReference{Namespace: "default", Name: "restored-pvc-sc"}
+			Expect(client.Update(ctx, pv)).To(Succeed())
+			result, err := ctrl.Reconcile(ctx, reconcileRequest)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(restorePollInterval))
+			Expect(getCondition(readStatus().Conditions, storagev1alpha1.ConditionTypeReady).Status).To(Equal(metav1.ConditionUnknown))
+		})
+
+		It("should not fail the request when the cache does not show the created volume yet", func() {
+			vrr := createVRR(SourceKindVolumeSnapshotContent)
+			_, err := reconcileUntilObjectKeeperReady(reconcileRequest, vrr.UID)
+			Expect(err).NotTo(HaveOccurred())
+			expireGrace()
+
+			pv := createPV("restored-volume")
+			pv.Spec.ClaimRef = &corev1.ObjectReference{Namespace: "default", Name: "restored-pvc-sc"}
+			Expect(client.Update(ctx, pv)).To(Succeed())
+			ctrl.Client = staleVolumeListClient{Client: client}
+			_, err = ctrl.Reconcile(ctx, reconcileRequest)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(getCondition(readStatus().Conditions, storagev1alpha1.ConditionTypeReady).Status).To(Equal(metav1.ConditionUnknown))
+		})
+
+		It("should complete the request when the claim is bound, whether the class still exists or not", func() {
+			vrr := createVRR(SourceKindVolumeSnapshotContent)
+			_, err := reconcileUntilObjectKeeperReady(reconcileRequest, vrr.UID)
+			Expect(err).NotTo(HaveOccurred())
+			expireGrace()
+
+			createBoundPVC("default", "restored-pvc-sc")
+			_, err = ctrl.Reconcile(ctx, reconcileRequest)
+			Expect(err).NotTo(HaveOccurred())
+			ready := getCondition(readStatus().Conditions, storagev1alpha1.ConditionTypeReady)
+			Expect(ready.Status).To(Equal(metav1.ConditionTrue))
+			Expect(ready.Reason).To(Equal(storagev1alpha1.ConditionReasonCompleted))
 		})
 	})
 

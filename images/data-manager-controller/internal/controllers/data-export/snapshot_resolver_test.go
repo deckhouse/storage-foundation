@@ -543,6 +543,7 @@ func TestGetExportPVCFromSnapshot_WaitsForSourceVerified(t *testing.T) {
 		conditions   []map[string]interface{}
 		wantPVC      bool
 		wantTerminal bool
+		wantReason   common.ConditionReason
 		wantMessage  string
 	}{
 		{name: "source verified", conditions: []map[string]interface{}{sourceVerified(metav1.ConditionTrue, 2)}, wantPVC: true},
@@ -553,13 +554,23 @@ func TestGetExportPVCFromSnapshot_WaitsForSourceVerified(t *testing.T) {
 			name:         "source refused",
 			conditions:   []map[string]interface{}{readyFalse(dev1alpha1.ConditionReasonForeignSource, "PersistentVolume pv1 does not belong to namespace test-ns")},
 			wantTerminal: true,
+			wantReason:   common.ReasonTargetNotFound,
 			wantMessage:  "refused its source: PersistentVolume pv1 does not belong to namespace test-ns",
 		},
 		{
 			name:         "source refused with a stale verification left",
 			conditions:   []map[string]interface{}{sourceVerified(metav1.ConditionTrue, 2), readyFalse(dev1alpha1.ConditionReasonForeignSource, "refused")},
 			wantTerminal: true,
+			wantReason:   common.ReasonTargetNotFound,
 			wantMessage:  "refused its source",
+		},
+		{
+			name: "storage class not found",
+			conditions: []map[string]interface{}{sourceVerified(metav1.ConditionTrue, 2),
+				readyFalse(dev1alpha1.ConditionReasonStorageClassNotFound, "StorageClass gone not found")},
+			wantTerminal: true,
+			wantReason:   common.ReasonTargetFailed,
+			wantMessage:  "StorageClass gone not found",
 		},
 		{
 			name:        "restore failed otherwise",
@@ -602,7 +613,7 @@ func TestGetExportPVCFromSnapshot_WaitsForSourceVerified(t *testing.T) {
 			require.NotNil(t, ready)
 			if tt.wantTerminal {
 				assert.ErrorIs(t, err, ErrTerminal)
-				assert.Equal(t, string(common.ReasonTargetNotFound), ready.Reason)
+				assert.Equal(t, string(tt.wantReason), ready.Reason)
 				assert.Equal(t, common.PhaseFailed, computeDataExportPhase(de, err))
 				return
 			}

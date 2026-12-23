@@ -66,7 +66,7 @@ import (
 // +crd-enricher:raw:properties.status.properties.conditions.items.properties.type.enum=[Ready]
 // +crd-enricher:raw:properties.status.properties.conditions.items.properties.status.description=Status of the condition.
 // +crd-enricher:raw:properties.status.properties.conditions.items.properties.reason.description=Reason for the current condition status.
-// +crd-enricher:raw:properties.status.properties.conditions.items.properties.reason.enum=[Pending, ServerReady, ValidationFailed, TargetNotReady, TargetNotFound, PVConflict, DeploymentFailed, CleanupFailed, PublishFailed, Expired]
+// +crd-enricher:raw:properties.status.properties.conditions.items.properties.reason.enum=[Pending, ServerReady, ValidationFailed, TargetNotReady, TargetNotFound, TargetFailed, PVConflict, DeploymentFailed, CleanupFailed, PublishFailed, Expired]
 // +crd-enricher:raw:properties.status.properties.conditions.items.properties.message.description=Message describing the condition.
 // +crd-enricher:raw:properties.status.properties.conditions.items.properties.lastTransitionTime.description=Last time the condition transitioned from one status to another.
 // +crd-enricher:raw:properties.status.properties.conditions.items.properties.observedGeneration.description=Observed generation of the resource when the condition was last updated.
