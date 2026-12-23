@@ -43,6 +43,7 @@ import (
 	lvmv1alpha1 "github.com/deckhouse/sds-node-configurator/api/v1alpha1" // cspell:ignore lvmv
 	dev1alpha1 "github.com/deckhouse/storage-foundation/api/status/v1alpha1"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/drbd"
+	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/metricsauth"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/mountinfo"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/scanner"
 	"github.com/deckhouse/storage-foundation/images/storage-status-agent/internal/smart"
@@ -112,6 +113,12 @@ func main() {
 		}
 	}
 
+	metricsTarget, err := metricsauth.TargetFromEnv()
+	if err != nil {
+		log.Error("unable to configure the metrics authorization", sdslogger.Err(err))
+		os.Exit(1)
+	}
+
 	managerOpts := manager.Options{
 		Scheme: scheme,
 		Logger: log.GetLogger().WithName("manager"),
@@ -128,7 +135,7 @@ func main() {
 			}
 			return cache.New(config, opts)
 		},
-		Metrics:                server.Options{BindAddress: cfg.MetricsPort},
+		Metrics:                metricsauth.Apply(server.Options{BindAddress: cfg.MetricsPort}, metricsTarget),
 		HealthProbeBindAddress: cfg.HealthProbeBindAddress,
 	}
 

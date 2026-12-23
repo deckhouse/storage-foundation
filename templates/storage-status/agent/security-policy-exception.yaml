@@ -20,7 +20,7 @@ spec:
         protocol: TCP
         metadata:
           description: |
-            Port 4217 of kube-rbac-proxy, bound on the node because the Pod runs in the host network. It serves the agent metrics to Prometheus.
+            Port 4217 of the agent container, bound on the node because the Pod runs in the host network. The agent serves its metrics to Prometheus on it over HTTPS and authorizes every scrape itself. On 127.0.0.1 of the same port it answers the kubelet health probes.
   securityContext:
     privileged:
       allowedValue: true

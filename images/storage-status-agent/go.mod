@@ -8,6 +8,7 @@ require (
 	github.com/deckhouse/sds-replicated-volume/images/agent v0.0.0-20261023075930-defb72befb5a
 	github.com/deckhouse/storage-foundation/api/status v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/storage-foundation/images/storage-status-common v0.0.0-00010101000000-000000000000
+	github.com/deckhouse/deckhouse/pkg/kube-rbac-auth v0.3.0
 	github.com/deckhouse/deckhouse/pkg/metrics-storage v0.4.0
 	github.com/deckhouse/virtualization/api v1.13.0
 	github.com/go-logr/logr v1.4.4
