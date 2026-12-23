@@ -3,4 +3,7 @@ summary: ""
 highlights: []
 
 fixes:
+  - "Deleting a `DataExport` no longer affects another one of the same `PersistentVolumeClaim`. Deleting an export that was still waiting returned the volume to the user and dropped the temporary `Retain` reclaim policy while the first export was serving it. Two exports created at the same time can no longer take the volume from each other either."
+  - "A `DataExport` whose `PersistentVolumeClaim` is not bound, or whose `PersistentVolume` no longer exists, can now be deleted. Before, the deletion failed with `CleanupFailed`."
+  - "Publishing a `DataExport` or a `DataImport` no longer crashes a reconcile when the new Ingress is not visible to the controller yet. The public address appeared only after a retry."
   - "Starting with Deckhouse 1.80, the `admission-policy-engine` module denies Pods that violate the Restricted Pod Security Standard in the `d8-*` namespaces, and `tlshd` did not start there. The module now creates the `tlshd` `SecurityPolicyException` together with the DaemonSet. Without the `SecurityPolicyException` API in the cluster, the module installs as before."

@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	virtv1alpha2 "github.com/deckhouse/virtualization/api/core/v1alpha2"
@@ -64,6 +65,12 @@ type DataexportReconciler struct {
 	Now func() metav1.Time
 	// Recorder records an Event on the DataExport when its Ready condition moves. Nil records nothing.
 	Recorder conditions.EventRecorder
+
+	// userVolumeMu serializes taking a user's volume over (ensureExportPVReady) and returning it
+	// (recoverUserPVC). Both change the user PVC and its PV in separate writes, and reconciles of different
+	// DataExports run concurrently. Without it a DataExport being deleted could see a PV nobody holds yet
+	// and then strip the annotation and the finalizer from the PVC another DataExport has just taken.
+	userVolumeMu sync.Mutex
 }
 
 // dataExportRequeueInterval is the soft requeue delay used when a benign write conflict survives the
@@ -855,7 +862,10 @@ func (r *DataexportReconciler) makePublishConfigs(dataExport *dev1alpha1.DataExp
 // this is the underlying PVC name from VD status, not the VD name).
 func (r *DataexportReconciler) ensureExportPVReady(ctx context.Context, pv *corev1.PersistentVolume, exportPVC *corev1.PersistentVolumeClaim, generatedNames Names, dataExport *dev1alpha1.DataExport, userPVCName string) error {
 	mode := pvPatchRebind
-	if !isLiveVolumeTarget(generatedNames.TargetKindShort) {
+	if isLiveVolumeTarget(generatedNames.TargetKindShort) {
+		r.userVolumeMu.Lock()
+		defer r.userVolumeMu.Unlock()
+	} else {
 		mode = pvPatchTrackOnly
 		// The snapshot export's PV is provisioned out-of-band from the snapshot artifact, and with a
 		// WaitForFirstConsumer storage class that does not happen until a pod references the claim -- so
@@ -895,6 +905,9 @@ func (r *DataexportReconciler) ensureExportPVReady(ctx context.Context, pv *core
 	// Only a live-volume export has a user PVC to mark as being exported; a snapshot export detaches
 	// nothing, and userPVCName is empty for it.
 	if mode == pvPatchRebind {
+		if err := r.yieldPVHeldByAnotherDataExport(ctx, pv, exportPVC, dataExport); err != nil {
+			return err
+		}
 		if err := r.ensureUserPVCExportingAnnotationAndFinalizer(ctx, dataExport.Namespace, userPVCName); err != nil {
 			return err
 		}
@@ -1837,6 +1850,9 @@ func (r *DataexportReconciler) getExportPVCFromUserPVC(ctx context.Context, user
 // pv is non-nil when called from removeOrphanResources, where it was already fetched
 // during the PV list scan.
 func (r *DataexportReconciler) recoverUserPVC(ctx context.Context, userPVCNamespace, userPVCName, dataExportName string, pv *corev1.PersistentVolume) error {
+	r.userVolumeMu.Lock()
+	defer r.userVolumeMu.Unlock()
+
 	logger := log.FromContext(ctx)
 	userPVCKey := types.NamespacedName{Namespace: userPVCNamespace, Name: userPVCName}
 	logger.Info("Recovering user PVC", "pvc", userPVCKey)
@@ -1855,14 +1871,29 @@ func (r *DataexportReconciler) recoverUserPVC(ctx context.Context, userPVCNamesp
 	if pv == nil {
 		pvName := userPVC.Spec.VolumeName
 		if pvName == "" {
-			return fmt.Errorf("user PVC %s does not have a valid PersistentVolume name in spec", userPVC.GetName())
+			// An export only ever takes over a bound PVC, so there is no volume to return. The PVC can still
+			// carry the annotations written before the export got to the volume.
+			logger.Info("User PVC is not bound to a volume, nothing to recover", "pvc", userPVCKey)
+			return r.removeUserPVCExportingAnnotationsAndFinalizer(ctx, userPVC)
 		}
 
 		pv = &corev1.PersistentVolume{}
 		err = r.Client.Get(ctx, types.NamespacedName{Name: pvName}, pv)
+		if kubeerrors.IsNotFound(err) {
+			logger.Info("PV of the user PVC no longer exists, nothing to recover", "pv", pvName, "pvc", userPVCKey)
+			return r.removeUserPVCExportingAnnotationsAndFinalizer(ctx, userPVC)
+		}
 		if err != nil {
 			return fmt.Errorf("failed to get PV %s for user PVC %s: %w", pvName, userPVC.GetName(), err)
 		}
+	}
+
+	// Several DataExports may name the same PVC, but only one of them holds its volume. The others never
+	// changed the PV, and the annotations and the finalizer on the PVC now belong to the holder, which
+	// removes them when it returns the volume. This DataExport therefore has nothing to undo.
+	if holder, held := pvHeldByAnotherDataExport(pv, userPVCNamespace, dataExportName); held {
+		logger.Info("PV is held by another DataExport, leaving the PV and the user PVC as they are", "pv", pv.Name, "pvc", userPVCKey, "holder", holder)
+		return nil
 	}
 
 	// Idempotency / already-restored guard. recoverUserPVC is not otherwise re-runnable: a prior
@@ -1870,9 +1901,9 @@ func (r *DataexportReconciler) recoverUserPVC(ctx context.Context, userPVCNamesp
 	// original-reclaimPolicy annotation and the data-exporter label). If the controller crashed after that
 	// restore but before persisting the finalizer removal, a re-run would find no original-reclaimPolicy
 	// annotation and wrongly flag the healthy, already-restored PV as inconsistent (marking it and
-	// stalling cleanup forever). The absence of our export marker label means the PV was already restored
+	// stalling cleanup forever). The absence of our export metadata means the PV was already restored
 	// (or never exported by us) — there is nothing to recover; just make the user PVC cleanup idempotent.
-	if pv.Labels[dev1alpha1.LabelPVDataExporter] != "true" {
+	if !isPVTrackedByDataExport(pv) {
 		logger.Info("PV carries no export marker; user PVC already restored, ensuring cleanup", "pv", pv.Name, "pvc", userPVCKey)
 		return r.removeUserPVCExportingAnnotationsAndFinalizer(ctx, userPVC)
 	}
@@ -2120,6 +2151,51 @@ func validatePVNotOwnedByAnotherDataExport(pv *corev1.PersistentVolume, expected
 	}
 
 	return nil
+}
+
+// pvHeldByAnotherDataExport reports whether the PV is taken over by a DataExport other than the given one,
+// together with the DataExport its annotations name. When those do not name the given DataExport in full,
+// the hash of the holder's namespace and name decides: with one of the annotations lost or damaged, the
+// holder must still get its volume back, and no other export may touch it.
+func pvHeldByAnotherDataExport(pv *corev1.PersistentVolume, namespace, name string) (types.NamespacedName, bool) {
+	holder := types.NamespacedName{
+		Namespace: pv.Annotations[dev1alpha1.AnnotationStorageManagerNamespaceKey],
+		Name:      pv.Annotations[dev1alpha1.AnnotationStorageManagerNameKey],
+	}
+	hash := pv.Annotations[dev1alpha1.AnnotationPVHashSuffixKey]
+	if holder.Namespace == namespace && holder.Name == name {
+		// A hash of someone else is damaged itself, unless the PV is bound to the export PVC named after it.
+		return holder, hash != "" && hash != NewNames("", "", namespace, name).HashSuffix &&
+			pv.Spec.ClaimRef != nil && strings.HasSuffix(pv.Spec.ClaimRef.Name, "-"+hash)
+	}
+	if hash != "" {
+		return holder, hash != NewNames("", "", namespace, name).HashSuffix
+	}
+	return holder, (holder.Name != "" && holder.Name != name) || (holder.Namespace != "" && holder.Namespace != namespace)
+}
+
+// isPVTrackedByDataExport reports whether any DataExport has taken the PV over and not returned it yet. The
+// label and the annotations are written and removed by the same patch; looking at all of them keeps a PV that
+// lost only some recoverable.
+func isPVTrackedByDataExport(pv *corev1.PersistentVolume) bool {
+	return pv.Labels[dev1alpha1.LabelPVDataExporter] == "true" ||
+		pv.Annotations[dev1alpha1.AnnotationStorageManagerNameKey] != "" ||
+		pv.Annotations[dev1alpha1.AnnotationPVHashSuffixKey] != ""
+}
+
+// yieldPVHeldByAnotherDataExport stops a DataExport that created its export PVC but lost the PV to another
+// DataExport of the same volume. Taking the PV anyway would cut off the holder and record its temporary
+// Retain as the original reclaim policy. The export PVC is deleted so that the next attempt starts over and
+// checks again that the user PVC is free; by then the holder may have returned the volume to its user.
+func (r *DataexportReconciler) yieldPVHeldByAnotherDataExport(ctx context.Context, pv *corev1.PersistentVolume, exportPVC *corev1.PersistentVolumeClaim, dataExport *dev1alpha1.DataExport) error {
+	holder, held := pvHeldByAnotherDataExport(pv, dataExport.Namespace, dataExport.Name)
+	if !held {
+		return nil
+	}
+	if err := r.Client.Delete(ctx, exportPVC); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("failed to delete export PVC %s of a PV held by DataExport %s: %w", exportPVC.Name, holder, err)
+	}
+	return fmt.Errorf("PV %s is already owned by DataExport %s: %w", pv.Name, holder, ErrPVConflict)
 }
 
 // removePVExportMetadata removes storage manager annotations and labels from PV.

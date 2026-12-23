@@ -44,6 +44,8 @@ func TestDataexportReconcilerHoldsNoRequestState(t *testing.T) {
 		"Now": true,
 		// Event recorder; the one the manager hands out is safe for concurrent use
 		"Recorder": true,
+		// a lock over the user PVC and its PV, not state: it is there because reconciles run concurrently
+		"userVolumeMu": true,
 	}
 
 	typ := reflect.TypeOf(DataexportReconciler{})

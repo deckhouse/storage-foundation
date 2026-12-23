@@ -166,16 +166,11 @@ func EnsureIngressResource(ctx context.Context, cl client.Client, rd client.Read
 	if err := wait.PollUntilContextTimeout(ctx, 5*time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
 		ingress, err := GetIngress(ctx, cl, cfg.IngressName)
 		if err != nil {
-			if kubeerrors.IsNotFound(err) {
-				return false, nil
-			}
 			return false, fmt.Errorf("failed to get Ingress resource %s/%s: %w", cfg.IngressName.Namespace, cfg.IngressName.Name, err)
 		}
 
-		if len(ingress.Status.LoadBalancer.Ingress) > 0 {
-			return true, nil
-		}
-		return false, nil
+		// The client reads from a cache, which may not hold the Ingress created above yet.
+		return ingress != nil && len(ingress.Status.LoadBalancer.Ingress) > 0, nil
 	}); err != nil {
 		return "", fmt.Errorf("failed to wait for Ingress resource %s/%s to be ready: %w", cfg.IngressName.Namespace, cfg.IngressName.Name, err)
 	}
@@ -183,7 +178,7 @@ func EnsureIngressResource(ctx context.Context, cl client.Client, rd client.Read
 	return publicURL, nil
 }
 
-// Returns Ingress resource by name
+// Returns Ingress resource by name, or nil without an error if it does not exist
 func GetIngress(ctx context.Context, cl client.Client, name types.NamespacedName) (*networkingv1.Ingress, error) {
 	logger := log.FromContext(ctx).WithValues("ingressNamespace", name.Namespace, "ingressName", name.Name)
 	ing := &networkingv1.Ingress{}
