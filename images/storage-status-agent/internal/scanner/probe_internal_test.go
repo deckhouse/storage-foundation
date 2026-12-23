@@ -190,6 +190,13 @@ var _ = Describe("mount probes", func() {
 		return r
 	}
 
+	// waitIdle waits for the probes made so far together with their notifications: a slot is released
+	// only after them, while a result is in the cache, and its request done, before them.
+	waitIdle := func() {
+		GinkgoHelper()
+		Eventually(running).Should(BeZero())
+	}
+
 	statusReason := func(mp cache.MountPoint) string {
 		st, ok := s.GetMountStatus(mp.MountPoint)
 		if !ok {
@@ -253,8 +260,8 @@ var _ = Describe("mount probes", func() {
 		}
 
 		Expect(backend.callCount(hung.MountPoint)).To(Equal(1), "one stuck call, never a second one")
-		r, tracked, queued := s.prober.stats()
-		Expect(r).To(Equal(1), "only the stuck probe holds a slot")
+		Eventually(running).Should(Equal(1), "only the stuck probe holds a slot")
+		_, tracked, queued := s.prober.stats()
 		Expect(tracked).To(Equal(1), "expired requests behind it are released")
 		Expect(queued).To(BeZero())
 
@@ -470,16 +477,17 @@ var _ = Describe("mount probes", func() {
 		}
 		s.ReplaceAllMountPoints([]cache.MountPoint{healthy})
 		Eventually(func() bool { _, ok := s.GetMountStatus(healthy.MountPoint); return ok }).Should(BeTrue())
-		// Notifications run right after the cache write that closes the wait.
-		Eventually(func() int { return cb.count("pv-healthy") }).Should(BeNumerically(">", 0))
-		Consistently(func() int { return cb.count("pv-healthy") }, 20*time.Millisecond).Should(Equal(cb.count("pv-healthy")))
+		waitIdle()
 		before := cb.count("pv-healthy")
+		Expect(before).To(BeNumerically(">", 0))
 
 		Expect(s.checkFilesystemHealth(ctx)).To(Succeed())
-		Eventually(func() int { return cb.count("pv-healthy") }).Should(Equal(before+1), "space became known")
+		waitIdle()
+		Expect(cb.count("pv-healthy")).To(Equal(before+1), "space became known")
 
 		Expect(s.checkFilesystemHealth(ctx)).To(Succeed())
-		Consistently(func() int { return cb.count("pv-healthy") }, 50*time.Millisecond).Should(Equal(before+1), "unchanged space is not notified")
+		waitIdle()
+		Expect(cb.count("pv-healthy")).To(Equal(before+1), "unchanged space is not notified")
 
 		backend.setHung(healthy.MountPoint)
 		Expect(s.checkFilesystemHealth(ctx)).To(Succeed())
@@ -548,6 +556,7 @@ var _ = Describe("mount probes", func() {
 		newScanner(maxConcurrentMountProbes, maxQueuedMountProbes)
 		s.ReplaceAllMountPoints([]cache.MountPoint{healthy})
 		Eventually(func() bool { _, ok := s.GetMountStatus(healthy.MountPoint); return ok }).Should(BeTrue())
+		waitIdle()
 		s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ sdslogger.Logger) (cache.MountStatus, error) {
 			backend.enter(mp.MountPoint, probeMountStatus)
 			return cache.NewMountStatusError("now failing"), nil
@@ -573,8 +582,10 @@ var _ = Describe("mount probes", func() {
 		By("a blocked notification receiver does not hold Stop up")
 		backend = newFakeMountBackend()
 		newScanner(maxConcurrentMountProbes, maxQueuedMountProbes)
+		s.prober.timeout = time.Minute // an expired probe would notify as well
 		s.ReplaceAllMountPoints([]cache.MountPoint{healthy})
 		Eventually(func() bool { _, ok := s.GetMountStatus(healthy.MountPoint); return ok }).Should(BeTrue())
+		waitIdle()
 		s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ sdslogger.Logger) (cache.MountStatus, error) {
 			backend.enter(mp.MountPoint, probeMountStatus)
 			return cache.NewMountStatusError("now failing"), nil
@@ -605,6 +616,7 @@ var _ = Describe("mount probes", func() {
 		DeferCleanup(func() { close(unblock) })
 		s.ReplaceAllMountPoints([]cache.MountPoint{healthy})
 		Eventually(func() bool { _, ok := s.GetMountStatus(healthy.MountPoint); return ok }).Should(BeTrue())
+		waitIdle()
 		s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ sdslogger.Logger) (cache.MountStatus, error) {
 			backend.enter(mp.MountPoint, probeMountStatus)
 			return cache.NewMountStatusError("now failing"), nil
@@ -623,6 +635,7 @@ var _ = Describe("mount probes", func() {
 	})
 
 	It("notifies every real space change, including 94.99% to 95.01% full, while the status stays the same", func() {
+		s.prober.timeout = time.Minute // an expired probe would notify as well
 		cb := &recordingCallback{byPV: map[string]int{}}
 		s.SetCallback(cb)
 		s.testMountStatus = func(mp *cache.MountPoint, _ map[string]*cache.DiskStatsCache, _ map[string]*cache.FilesystemStats, _ sdslogger.Logger) (cache.MountStatus, error) {
@@ -646,20 +659,20 @@ var _ = Describe("mount probes", func() {
 		s.ReplaceAllMountPoints([]cache.MountPoint{healthy})
 		Expect(s.checkFilesystemHealth(ctx)).To(Succeed())
 		Eventually(func() bool { _, ok := s.GetMountSpace(healthy.MountPoint); return ok }).Should(BeTrue())
-		// Notifications run right after the cache write that closes the wait.
-		var base int
-		Eventually(func() int { base = cb.count("pv-healthy"); return base }).Should(BeNumerically(">", 0))
-		Consistently(func() int { return cb.count("pv-healthy") }, 20*time.Millisecond).Should(Equal(base))
-		base = cb.count("pv-healthy")
+		waitIdle()
+		base := cb.count("pv-healthy")
+		Expect(base).To(BeNumerically(">", 0))
 
 		By("unchanged space: no notification")
 		Expect(s.checkFilesystemHealth(ctx)).To(Succeed())
-		Consistently(func() int { return cb.count("pv-healthy") }, 50*time.Millisecond).Should(Equal(base))
+		waitIdle()
+		Expect(cb.count("pv-healthy")).To(Equal(base))
 
 		By("95.01% full: across a 95% threshold, notified")
 		setFree(499)
 		Expect(s.checkFilesystemHealth(ctx)).To(Succeed())
-		Eventually(func() int { return cb.count("pv-healthy") }).Should(Equal(base + 1))
+		waitIdle()
+		Expect(cb.count("pv-healthy")).To(Equal(base + 1))
 		space, ok := s.GetMountSpace(healthy.MountPoint)
 		Expect(ok).To(BeTrue())
 		Expect(100 - space.FreePercent()).To(BeNumerically("~", 95.01, 0.001))
@@ -667,7 +680,8 @@ var _ = Describe("mount probes", func() {
 		By("any other change of the value: notified as well")
 		setFree(498)
 		Expect(s.checkFilesystemHealth(ctx)).To(Succeed())
-		Eventually(func() int { return cb.count("pv-healthy") }).Should(Equal(base + 2))
+		waitIdle()
+		Expect(cb.count("pv-healthy")).To(Equal(base + 2))
 	})
 
 	It("keeps no watermark for unmounted volumes whose results arrive late", func() {
