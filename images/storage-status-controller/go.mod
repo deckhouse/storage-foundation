@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/deckhouse/sds-common-lib v0.32.2
-	github.com/deckhouse/sds-node-configurator/api v0.0.0-20261202181057-4aeab6bc68ab
+	github.com/deckhouse/sds-node-configurator/api v0.0.0-20261222232915-47eb7ca461dc
 	github.com/deckhouse/storage-foundation/api/status v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/storage-foundation/images/storage-status-common v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/deckhouse/pkg/metrics-storage v0.4.0

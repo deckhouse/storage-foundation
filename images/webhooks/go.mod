@@ -19,7 +19,7 @@ replace github.com/deckhouse/storage-foundation/api => ../../api
 
 require (
 	cel.dev/expr v0.25.2 // indirect
-	github.com/deckhouse/state-snapshotter/api v0.0.0-20261119065548-329bcf7414d0 // indirect
+	github.com/deckhouse/state-snapshotter/api v0.0.0-20261222180744-9c1843b697ec // indirect
 	github.com/DataDog/gostackparse v0.7.0 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect

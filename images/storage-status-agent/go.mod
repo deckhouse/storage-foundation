@@ -4,8 +4,8 @@ go 1.27.5
 
 require (
 	github.com/deckhouse/sds-common-lib v0.32.2
-	github.com/deckhouse/sds-node-configurator/api v0.0.0-20261202181057-4aeab6bc68ab
-	github.com/deckhouse/sds-replicated-volume/images/agent v0.0.0-20261023075930-defb72befb5a
+	github.com/deckhouse/sds-node-configurator/api v0.0.0-20261222232915-47eb7ca461dc
+	github.com/deckhouse/sds-replicated-volume/images/agent v0.0.0-20261222233049-856a0f853c73
 	github.com/deckhouse/storage-foundation/api/status v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/storage-foundation/images/storage-status-common v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/deckhouse/pkg/kube-rbac-auth v0.3.0
@@ -31,7 +31,7 @@ replace github.com/deckhouse/storage-foundation/api/status => ../../api/status
 replace github.com/deckhouse/storage-foundation/images/storage-status-common => ../storage-status-common
 
 require (
-	github.com/deckhouse/sds-replicated-volume/lib/go/common v0.0.0-20261022095558-1c987dcc0fa4 // indirect
+	github.com/deckhouse/sds-replicated-volume/lib/go/common v0.0.0-20261222233049-856a0f853c73 // indirect
 	github.com/DataDog/gostackparse v0.7.0 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
@@ -80,7 +80,7 @@ require (
 	github.com/x448/float16 v0.8.4 // indirect
 	go.yaml.in/yaml/v2 v2.4.4 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
+	golang.org/x/exp v0.0.0-20261221221335-b60be12c2001 // indirect
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect

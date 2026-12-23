@@ -4,8 +4,8 @@ go 1.27.5
 
 require (
 	github.com/deckhouse/sds-common-lib v0.32.2
-	github.com/deckhouse/state-snapshotter/api v0.0.0-20261119065548-329bcf7414d0
-	github.com/deckhouse/state-snapshotter/pkg/snapshotsdk v0.0.0-20261117122826-b23288f2f31c
+	github.com/deckhouse/state-snapshotter/api v0.0.0-20261222180744-9c1843b697ec
+	github.com/deckhouse/state-snapshotter/pkg/snapshotsdk v0.0.0-20261222074345-e6d0379f7591
 	github.com/deckhouse/storage-foundation/api v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/storage-foundation/common v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/storage-foundation/images/webhooks v0.0.0-00010101000000-000000000000
