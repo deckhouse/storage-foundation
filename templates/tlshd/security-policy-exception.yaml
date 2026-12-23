@@ -36,28 +36,19 @@ spec:
             Prometheus собирает метрики, а `kubelet` проверяет состояние контейнера.
           {{- end }}
   securityContext:
-    privileged:
-      allowedValue: true
+    capabilities:
+      allowedValues:
+        add:
+          - NET_ADMIN
       metadata:
         description: |
-          Allow privileged mode for the tlshd container.
-          tlshd accepts the handshake requests of the kernel over generic netlink, which the kernel allows only with CAP_NET_ADMIN on the node, and completes the handshakes on the sockets the kernel passes to it.
+          Allow the NET_ADMIN capability for the tlshd container.
+          The kernel accepts the generic netlink command that takes a handshake request only from a process with CAP_NET_ADMIN on the node. The kernel also requires it to load the tls module when tlshd switches a connection to kernel TLS.
         {{- if $speSupportsRussianJustification }}
         descriptionRu: |-
-          Контейнер `tlshd` запускается в привилегированном режиме. Он принимает от ядра запросы на рукопожатие
-          через generic netlink, что ядро разрешает только с `CAP_NET_ADMIN` на узле, и выполняет рукопожатия
-          на сокетах, которые передаёт ядро.
-        {{- end }}
-    allowPrivilegeEscalation:
-      allowedValue: true
-      metadata:
-        description: |
-          Allow privilege escalation for the tlshd container.
-          It runs privileged, and a privileged container always runs with privilege escalation allowed.
-        {{- if $speSupportsRussianJustification }}
-        descriptionRu: |-
-          Контейнер `tlshd` привилегированный, а для привилегированного контейнера повышение привилегий всегда
-          разрешено.
+          Контейнеру `tlshd` нужна привилегия `CAP_NET_ADMIN`. Только с ней ядро принимает команду generic netlink,
+          которая забирает запрос на рукопожатие, и загружает модуль `tls`, когда `tlshd` переводит соединение на
+          TLS в ядре.
         {{- end }}
     runAsUser:
       allowedValues:

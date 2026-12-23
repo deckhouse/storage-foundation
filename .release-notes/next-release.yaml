@@ -9,3 +9,7 @@ fixes:
   - "A `DataExport` whose `PersistentVolumeClaim` is not bound, or whose `PersistentVolume` no longer exists, can now be deleted. Before, the deletion failed with `CleanupFailed`."
   - "Publishing a `DataExport` or a `DataImport` no longer crashes a reconcile when the new Ingress is not visible to the controller yet. The public address appeared only after a retry."
   - "Starting with Deckhouse 1.80, the `admission-policy-engine` module denies Pods that violate the Restricted Pod Security Standard in the `d8-*` namespaces, and `tlshd` did not start there. The module now creates the `tlshd` `SecurityPolicyException` together with the DaemonSet. Without the `SecurityPolicyException` API in the cluster, the module installs as before."
+  - "An update of `tlshd` now reaches every node. Before, one node whose kernel does not support the TLS handshake was enough to stop the update: `tlshd` never becomes ready there, and the other nodes kept the old Pods. Now the `tlshd` Pods of all nodes are replaced at once. Open connections keep working. As before, a TLS connection that is opened while `tlshd` restarts on its node fails."
+
+security:
+  - "The `tlshd` container no longer runs privileged. It keeps one Linux capability, `NET_ADMIN`, which the kernel requires to hand a TLS handshake over, runs without privilege escalation and with the `RuntimeDefault` seccomp profile. The `tlshd` `SecurityPolicyException` allows `NET_ADMIN` instead of the privileged mode."
