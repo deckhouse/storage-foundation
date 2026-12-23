@@ -3,7 +3,7 @@ module github.com/deckhouse/storage-foundation/images/controller
 go 1.27.5
 
 require (
-	github.com/deckhouse/sds-common-lib v0.32.0
+	github.com/deckhouse/sds-common-lib v0.32.2
 	github.com/deckhouse/state-snapshotter/api v0.0.0-20261119065548-329bcf7414d0
 	github.com/deckhouse/state-snapshotter/pkg/snapshotsdk v0.0.0-20261117122826-b23288f2f31c
 	github.com/deckhouse/storage-foundation/api v0.0.0-00010101000000-000000000000
@@ -13,7 +13,7 @@ require (
 	github.com/deckhouse/deckhouse/pkg/metrics-storage v0.4.0
 	github.com/go-logr/logr v1.4.4
 	github.com/kubernetes-csi/external-snapshotter/client/v8 v8.7.0
-	github.com/onsi/ginkgo/v2 v2.39.1
+	github.com/onsi/ginkgo/v2 v2.40.0
 	github.com/onsi/gomega v1.47.2
 	github.com/prometheus/client_golang v1.25.0
 	github.com/stretchr/testify v1.12.1
@@ -80,7 +80,7 @@ require (
 	github.com/google/cel-go v0.30.0 // indirect
 	github.com/google/gnostic-models v0.7.1 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
-	github.com/google/pprof v0.0.0-20261211224611-a146631e369a // indirect
+	github.com/google/pprof v0.0.0-20261213200306-ca7c90aa472b // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/go-grpc-middleware/providers/prometheus v1.1.0 // indirect
 	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.3 // indirect

@@ -3,7 +3,7 @@ module github.com/deckhouse/storage-foundation/common
 go 1.27.5
 
 require (
-	github.com/deckhouse/sds-common-lib v0.32.0
+	github.com/deckhouse/sds-common-lib v0.32.2
 	github.com/deckhouse/storage-foundation/api v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/virtualization/api v0.15.0
 	github.com/go-logr/logr v1.4.4
