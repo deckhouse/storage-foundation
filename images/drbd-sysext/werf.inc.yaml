@@ -1,0 +1,157 @@
+{{- $role := env "WERF_ENGINE_VAULT_AUTH_ROLE" "" }}
+{{- $versions := list }}
+{{- range (printf "data:\n%s" ($.Files.Get $.OssYamlPath) | fromYaml).data }}
+{{- if eq .id "drbd" }}
+{{- range .versions }}{{ $versions = append $versions .version }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if not $versions }}{{ fail "oss.yaml lists no drbd versions" }}{{ end }}
+{{- $quoted := list }}
+{{- range $versions }}{{ $quoted = append $quoted (printf "%q" .) }}{{ end }}
+{{- $request := $.Files.Get "templates/engine-sysext/drbd-node-extension-request.yaml" }}
+{{- if not (contains (printf "$drbdVersions := list %s }}" (join " " $quoted)) $request) }}
+{{- fail (printf "templates/engine-sysext/drbd-node-extension-request.yaml must request exactly the DRBD versions of oss.yaml: %s" (join " " $quoted)) }}
+{{- end }}
+---
+image: {{ $.ModuleNamePrefix }}drbd-kernel-devel
+from: dev-registry.deckhouse.io/container-factory/kernel@sha256:66a032002addba371e1b755d3427018bc60b698e6ecd0fedba9c7cd06ee2cae9
+final: false
+{{- range $version := $versions }}
+{{- $slug := $version | replace "." "-" }}
+{{- $name := printf "drbd-%s" $slug }}
+{{- $ctx := merge (dict "ImageName" (printf "%s-%s" $.ImageName $slug)) $ }}
+{{- $image := printf "%s%s" $ctx.ModuleNamePrefix $ctx.ImageName }}
+---
+{{ include "engine sysext final image" (list $ctx $name) }}
+---
+image: {{ $image }}-compat
+from: alt:sisyphus
+final: false
+import:
+- image: {{ $.ModuleNamePrefix }}drbd-kernel-devel
+  add: /usr/src
+  to: /usr/src
+  before: install
+secrets:
+{{ include "secret for private go modules" $ }}
+shell:
+  beforeInstall:
+  - apt-get update
+  - apt-get install -y gcc14 make binutils bc kmod coccinelle patch elfutils-devel bison flex m4 perl coreutils git ca-certificates
+  - apt-get clean && rm -rf /var/lib/apt/lists/*
+  - for n in gcc-14 gcc cc x86_64-alt-linux-gcc; do ln -sf x86_64-alt-linux-gcc-14 /usr/bin/$n; done
+  install:
+  - |
+    set +x
+    GO_PRIVATE_TOKEN="$(cat /run/secrets/GO_PRIVATE_TOKEN)"
+    if [ -z "$GO_PRIVATE_TOKEN" ]; then
+      echo "GO_PRIVATE_TOKEN is empty: cannot clone the drbd forks from github.com" >&2
+      exit 1
+    fi
+    export GO_PRIVATE_TOKEN
+    fox_git() {
+      git -c credential.https://github.com.helper='!f() { echo username=gitlab-ci-token; echo "password=${GO_PRIVATE_TOKEN}"; }; f' \
+        -c url.https://github.com/deckhouse/3p-drbd-headers.insteadOf=https://github.com/deckhouse/3p-drbd-headers "$@"
+    }
+    fox_git clone --depth 1 --branch drbd-{{ $version }} https://github.com/deckhouse/3p-drbd.git /src/drbd
+    fox_git -C /src/drbd submodule update --init --recursive
+  - |
+    set -- /usr/src/linux-headers-*
+    test "$#" -eq 1
+    kdir="$1"
+    kernel_release=$(cat "$kdir/include/config/kernel.release")
+    test -n "$kernel_release"
+    cp -a /src/drbd /build
+    make -C /build module KDIR="$kdir" KVER="$kernel_release" CC=gcc-14 SPAAS=false
+    set -- /build/drbd/drbd-kernel-compat/cocci_cache/*/compat.patch
+    test "$#" -eq 1
+    test -e "$1"
+    mkdir -p /src/drbd/drbd/drbd-kernel-compat/cocci_cache
+    cp -a "${1%/compat.patch}" /src/drbd/drbd/drbd-kernel-compat/cocci_cache/
+---
+image: {{ $image }}-compile
+from: {{ index $.Images "builder/distroless" }}
+final: false
+import:
+- image: {{ $.ModuleNamePrefix }}drbd-kernel-devel
+  add: /usr/src
+  to: /usr/src
+  before: install
+- image: {{ $image }}-compat
+  add: /src/drbd
+  to: /drbd
+  before: install
+shell:
+  beforeInstall:
+  - pm install bash bc binutils bison coreutils diffutils elfutils-devel findutils flex gawk gnu-gcc-devel gnu-glibc-devel grep gzip kmod make openssl-devel patch perl python sed git
+  install:
+  - |
+    set -- /usr/src/linux-headers-*
+    test "$#" -eq 1
+    kdir="$1"
+    kernel_release=$(cat "$kdir/include/config/kernel.release")
+    test -n "$kernel_release"
+    kernel_compiler=$(sed -n 's/^CONFIG_CC_VERSION_TEXT="\(.*\)"$/\1/p' "$kdir/.config")
+    module_compiler=$(gcc --version | head -n 1)
+    printf 'kernel compiler: %s\nmodule compiler: %s\n' "$kernel_compiler" "$module_compiler"
+    test -n "$kernel_compiler"
+    test "$kernel_compiler" = "$module_compiler"
+    make -C /drbd module KDIR="$kdir" KVER="$kernel_release" SPAAS=false
+
+    modules_dir="/out/usr/lib/modules/$kernel_release/updates"
+    mkdir -p "$modules_dir"
+    for module in drbd drbd_transport_tcp; do
+      module_file="/drbd/drbd/build-current/$module.ko"
+      vermagic=$(modinfo -F vermagic "$module_file")
+      test "${vermagic%% *}" = "$kernel_release"
+      depends=$(modinfo -F depends "$module_file")
+      case "$module:$depends" in
+        drbd:|drbd_transport_tcp:drbd) ;;
+        *) echo "$module.ko depends on '$depends'; nodelet loads only drbd and drbd_transport_tcp" >&2; exit 1 ;;
+      esac
+      module_version=$(modinfo -F version "$module_file")
+      test "$module_version" = "{{ $version }}"
+      printf '%s %s: %s\n' "$module" "$module_version" "$vermagic"
+      cp "$module_file" "$modules_dir/"
+    done
+    install -D -m 0755 "$kdir/scripts/sign-file" /out/build-tools/sign-file
+---
+image: {{ $image }}-artifact
+from: {{ index $.Images "builder/distroless" }}
+final: false
+import:
+- image: {{ $image }}-compile
+  add: /out/usr
+  to: /sysext/usr
+  before: install
+- image: {{ $image }}-compile
+  add: /out/build-tools/sign-file
+  to: /tmp/drbd-sign-file
+  before: install
+{{ include "engine sysext sign secrets" $ }}
+shell:
+  beforeInstall:
+  - pm install coreutils erofs-utils cryptsetup systemd openssl curl jq kmod
+  install:
+  - mkdir -p /sysext/usr/lib/extension-release.d
+  - printf 'ID=deckhouse-engine\nSYSEXT_LEVEL=1.0\nARCHITECTURE=x86-64\n' > /sysext/usr/lib/extension-release.d/extension-release.{{ $name }}
+{{- if $role }}
+  - |
+    {{- include "engine sign file function" $role | nindent 4 }}
+    for module in drbd drbd_transport_tcp; do
+      set -- /sysext/usr/lib/modules/*/updates/"$module.ko"
+      test "$#" -eq 1
+      test -s "$1"
+      engine_sign_file "$1" "/tmp/$module.p7s"
+      /tmp/drbd-sign-file -s "/tmp/$module.p7s" sha256 /dev/null "$1"
+      rm "/tmp/$module.p7s"
+      test "$(modinfo -F sig_id "$1")" = 'PKCS#7'
+      printf 'Embedded PKCS#7 signature verified for %s\n' "$module.ko"
+    done
+{{- else }}
+  - echo "WERF_ENGINE_VAULT_AUTH_ROLE is not set - shipping unsigned DRBD modules"
+{{- end }}
+  - rm /tmp/drbd-sign-file
+{{ include "engine sysext pack" $name }}
+{{ include "engine sysext sign" $name }}
+{{- end }}

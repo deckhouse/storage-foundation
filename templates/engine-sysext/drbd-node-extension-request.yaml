@@ -1,0 +1,53 @@
+{{- /*
+  The DRBD kernel module for the new control plane of sds-replicated-volume on
+  Deckhouse Engine nodes, built in images/drbd-sysext: one signed system
+  extension, drbd-<version>, per DRBD version this module ships.
+
+  sds-replicated-volume decides which nodes need DRBD and which version: its
+  new control plane labels its nodes with
+  storage.deckhouse.io/sds-replicated-volume-drbd=<DRBD version>. Each request
+  below selects the nodes asking for its version, so a node of the legacy
+  control plane, which sets no such label, gets nothing.
+
+  A version stays in the list while any release of sds-replicated-volume that a
+  cluster may run or roll back to asks for it. When sds-replicated-volume moves
+  a node to a new version, the node leaves one request for the other. nodelet
+  first removes the old extension, its files and its download cache, and only
+  then installs the new one, so the switch is not atomic. The module already
+  loaded keeps running: nodelet never unloads a module, and the new version
+  loads after the node reboots. A node rebooted before the new extension is
+  installed, or asking for a version that is not listed here, comes up without
+  DRBD. KernelModulesLoaded checks module names, not versions: after the switch
+  it is true while the old version is still loaded.
+
+  $drbdVersions must list exactly the drbd versions of oss.yaml; the image build
+  fails otherwise (images/drbd-sysext/werf.inc.yaml).
+*/ -}}
+{{- $drbdVersions := list "9.2.19-flant.22" }}
+{{- if and (.Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/NodeExtensionRequest") (has "sds-replicated-volume" .Values.global.enabledModules) }}
+{{- range $version := $drbdVersions }}
+{{- $slug := $version | replace "." "-" }}
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: NodeExtensionRequest
+metadata:
+  name: {{ $.Chart.Name }}-drbd-{{ $slug }}
+  {{- include "helm_lib_module_labels" (list $ (dict "app" "drbd")) | nindent 2 }}
+spec:
+  extension:
+    kind: SystemExtension
+    # Unique per version: node-manager allows one request per extension name.
+    name: drbd-{{ $slug }}
+    digest: {{ include "helm_lib_module_image_digest" (list $ (printf "drbd-sysext-%s" $slug | camelcase | untitle)) }}
+    {{- with dig "registry" "base" "" $.Values.storageFoundation }}
+    repository: {{ . }}
+    {{- end }}
+    path: {{ $.Chart.Name }}
+    kernelModules:
+    - name: drbd
+    - name: drbd_transport_tcp
+  nodeSelector:
+    matchLabels:
+      storage.deckhouse.io/sds-replicated-volume-drbd: {{ $version | quote }}
+{{- end }}
+{{- end }}

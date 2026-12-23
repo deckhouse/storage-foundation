@@ -1,3 +1,11 @@
+- name: DRBD
+  id: drbd
+  link: https://github.com/LINBIT/drbd
+  description: Replicated block device kernel module used by sds-replicated-volume.
+  license: GPL-2.0
+  versions:
+    - version: "9.2.19-flant.22"
+
 - name: external-attacher
   link: https://github.com/kubernetes-csi/external-attacher
   description: CSI external-attacher sidecar that calls ControllerPublish/Unpublish for CSI drivers.
