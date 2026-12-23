@@ -308,6 +308,29 @@ Applying the manifest creates a DataExport but does not save data to the local d
 {{< /tab >}}
 {{< /tabs >}}
 
+#### Exporting a VirtualDisk used by a virtual machine
+
+A VirtualDisk is exported from its own volume, so the volume must not be in use: the export takes it over for the
+duration of the transfer. While the disk is attached to a running virtual machine, the DataExport stays in the `Pending`
+phase, and its `Ready` condition has the `TargetNotReady` reason and a message that names the virtual machine:
+
+```bash
+d8 k -n project get dataexports.storage-foundation.deckhouse.io my-export \
+  -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
+```
+
+There are two ways to get the data:
+
+- Stop the virtual machine. The DataExport does not have to be recreated: it checks the disk every 10 seconds and starts
+  when the disk is released. `d8 data export download` waits for a limited time and then prints the same message; run it
+  again after the virtual machine has stopped. Do not start the virtual machine until the export is finished and the
+  DataExport is deleted.
+- Create a VirtualDiskSnapshot and export it (`vds/<snapshot-name>`). A snapshot has a volume of its own, so the virtual
+  machine keeps running.
+
+The export also waits while an image is being created from the disk and while the disk itself is not ready. The message
+of the `Ready` condition tells these cases apart.
+
 ### Importing data
 
 DataImport works in one of two modes, selected by the `mode` field. The mode defines where the uploaded data goes and

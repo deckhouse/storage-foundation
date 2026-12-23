@@ -25,7 +25,6 @@ import (
 	"time"
 
 	virtv1alpha2 "github.com/deckhouse/virtualization/api/core/v1alpha2"
-	"github.com/deckhouse/virtualization/api/core/v1alpha2/vdcondition"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
@@ -97,7 +96,7 @@ const (
 	// DataExportRequestAnnotationKey (the key was renamed together with our API group).
 	// RELEASED versions of the virtualization module read only this spelling, and the contract is
 	// circular: we annotate the user PVC, virtualization answers with InUse=True/UsedForDataExport on
-	// the VirtualDisk, and only then does isVirtualDiskReadyForExport let us take the PV over. So on a
+	// the VirtualDisk, and only then does waitVirtualDiskReadyForExport let us take the PV over. So on a
 	// cluster whose virtualization does not know the new key, a disk export never starts at all.
 	// Their main branch already accepts BOTH keys (commit 96af34088, helper IsDataExportRequested in
 	// images/virtualization-artifact/pkg/common/annotations/annotations.go), so the legacy key is
@@ -335,6 +334,20 @@ func (r *DataexportReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 					ObservedGeneration: dataExport.Generation,
 				})
 				return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
+			}
+			var diskErr *virtualDiskNotReadyError
+			if errors.As(err, &diskErr) {
+				// The disk is released by the user, not by us, so poll at a fixed pace: an error backoff grows
+				// to minutes and would leave the export idle long after the virtual machine has stopped.
+				logger.Info("VirtualDisk cannot be exported yet", "reason", diskErr.Error())
+				meta.SetStatusCondition(&dataExport.Status.Conditions, metav1.Condition{
+					Type:               string(ConditionReady),
+					Status:             metav1.ConditionFalse,
+					Reason:             string(ReasonTargetNotReady),
+					Message:            diskErr.Error(),
+					ObservedGeneration: dataExport.Generation,
+				})
+				return ctrl.Result{RequeueAfter: dataExportRequeueInterval}, nil
 			}
 			return ctrl.Result{}, err
 		}
@@ -1934,13 +1947,8 @@ func (r *DataexportReconciler) getExportPVCFromUserVirtualDisk(ctx context.Conte
 		return nil, nil, "", fmt.Errorf("failed to prepare user VirtualDisk %s/%s for export: %w", userNamespace, userVirtualDiskName, err)
 	}
 
-	userVirtualDiskReadyForExport, err := r.isVirtualDiskReadyForExport(ctx, userNamespace, userVirtualDiskName)
-	if err != nil {
+	if err := r.waitVirtualDiskReadyForExport(ctx, userNamespace, userVirtualDiskName); err != nil {
 		return nil, nil, "", fmt.Errorf("failed to check if VirtualDisk %s/%s is ready for export: %w", userNamespace, userVirtualDiskName, err)
-	}
-
-	if !userVirtualDiskReadyForExport {
-		return nil, nil, "", fmt.Errorf("%w: VirtualDisk %s/%s is not ready for export", ErrTargetNotReady, userNamespace, userVirtualDiskName)
 	}
 
 	logger.Info("User VirtualDisk is ready, using its PVC for export", "pvc", userPVCName)
@@ -1965,7 +1973,7 @@ func (r *DataexportReconciler) prepareVirtualDiskForExportAndGetPVCName(ctx cont
 	// Check if the VirtualDisk has a valid PersistentVolumeClaim in status
 	pvcName := virtualDisk.Status.Target.PersistentVolumeClaim
 	if pvcName == "" {
-		return "", fmt.Errorf("user VirtualDisk %s/%s does not have a valid PersistentVolumeClaim in status: %w", namespace, virtualDiskName, ErrTargetNotReady)
+		return "", newVirtualDiskNotReadyError(virtualDisk)
 	}
 
 	// Fetch the PVC to ensure it exists and is in a valid state
@@ -1990,55 +1998,6 @@ func (r *DataexportReconciler) prepareVirtualDiskForExportAndGetPVCName(ctx cont
 	}
 
 	return pvcName, nil
-}
-
-// Check if the VirtualDisk is already in use for export
-
-func (r *DataexportReconciler) isVirtualDiskReadyForExport(ctx context.Context, namespace, virtualDiskName string) (bool, error) {
-	logger := log.FromContext(ctx).WithValues("virtualDisk", types.NamespacedName{Namespace: namespace, Name: virtualDiskName})
-	logger.V(1).Info("Checking if user VirtualDisk is ready for export")
-
-	err := wait.PollUntilContextTimeout(ctx, 1*time.Second, 3*time.Second, true, func(ctx context.Context) (bool, error) {
-		// Re-fetch the VirtualDisk to ensure we have the latest state
-		virtualDisk := &virtv1alpha2.VirtualDisk{}
-		err := r.Client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: virtualDiskName}, virtualDisk)
-		if err != nil {
-			return false, fmt.Errorf("failed to get user VirtualDisk %s/%s while checking readiness: %w", namespace, virtualDiskName, err)
-		}
-		if virtualDisk.Status.Conditions == nil {
-			return false, nil // Conditions not set yet, keep waiting
-		}
-
-		isReady := false
-		isReadyForExport := false
-
-		for _, condition := range virtualDisk.Status.Conditions {
-			if condition.Type == vdcondition.ReadyType.String() {
-				isReady = isVDReady(virtualDisk, condition)
-			}
-			if condition.Type == vdcondition.InUseType.String() {
-				if condition.Status == metav1.ConditionTrue &&
-					condition.Reason == "UsedForDataExport" && // TODO: get rid of this hardcoded reason
-					virtualDisk.Generation == condition.ObservedGeneration {
-					isReadyForExport = true
-				}
-			}
-		}
-
-		if isReady && isReadyForExport {
-			logger.V(1).Info("VirtualDisk is ready for export")
-			return true, nil
-		}
-
-		logger.V(1).Info("VirtualDisk is not ready for export yet, waiting...")
-		return false, nil
-	})
-	if err != nil {
-		return false, fmt.Errorf("failed to check if user VirtualDisk %s/%s is ready for export: %w", namespace, virtualDiskName, err)
-	}
-
-	logger.Info("User VirtualDisk is ready for export")
-	return true, nil
 }
 
 func (r *DataexportReconciler) recoverUserVirtualDisk(ctx context.Context, dataExport *dev1alpha1.DataExport) error {
@@ -2089,22 +2048,6 @@ func (r *DataexportReconciler) ensureAnnotationsOnPVC(ctx context.Context, pvc *
 	}
 
 	return nil
-}
-
-func isVDReady(vd *virtv1alpha2.VirtualDisk, condition metav1.Condition) bool {
-	if vd.Generation != condition.ObservedGeneration {
-		return false
-	}
-
-	switch condition.Status {
-	case metav1.ConditionTrue:
-		return true
-	case metav1.ConditionFalse:
-		// VD is ready for us if condition Reason is "Exporting"
-		return condition.Reason == "Exporting" // TODO: get rid of this hardcoded reason
-	default:
-		return false
-	}
 }
 
 // validateDataExportSpec performs cheap, permanent-until-spec-change validation. With the GroupKind

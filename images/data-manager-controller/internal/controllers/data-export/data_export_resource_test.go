@@ -1567,7 +1567,7 @@ func TestPrepareVirtualDiskForExport_WritesBothRequestAnnotationsOnce(t *testing
 	assert.Equal(t, "true", got.Annotations[DataExportRequestAnnotationKey],
 		"current key %s must be set on the user PVC", DataExportRequestAnnotationKey)
 	assert.Equal(t, "true", got.Annotations[LegacyDataExportRequestAnnotationKey],
-		"legacy key %s must be set too: released virtualization versions read only this spelling, and without it InUse=True/UsedForDataExport never appears, so isVirtualDiskReadyForExport never opens the gate and the export never starts", LegacyDataExportRequestAnnotationKey)
+		"legacy key %s must be set too: released virtualization versions read only this spelling, and without it InUse=True/UsedForDataExport never appears, so waitVirtualDiskReadyForExport never opens the gate and the export never starts", LegacyDataExportRequestAnnotationKey)
 	assert.Equal(t, 1, *pvcUpdates, "all request annotations must be written by a single PVC Update, not one Update per key")
 }
 
@@ -1584,7 +1584,7 @@ func TestPrepareVirtualDiskForExport_WritesBothRequestAnnotationsOnce(t *testing
 //
 // The second end of the contract is those two read sites in virtualization, both routed through the
 // IsDataExportRequested helper: checkDataExportUsage in inuse.go (raises InUse=True with reason
-// UsedForDataExport, which is what isVirtualDiskReadyForExport waits for before the PV takeover) and
+// UsedForDataExport, which is what waitVirtualDiskReadyForExport waits for before the PV takeover) and
 // ready_step.go (reports phase Exporting instead of Lost while the PVC is ClaimLost).
 func TestDataExportRequestAnnotationKeys_PinnedContract(t *testing.T) {
 	assert.Equal(t, "storage-foundation.deckhouse.io/data-export-request", DataExportRequestAnnotationKey,
