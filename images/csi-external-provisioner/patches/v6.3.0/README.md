@@ -101,6 +101,9 @@ module. The executor only:
 - calls CSI `CreateVolume` (from `volumeSnapshotHandle` or `volumeHandle`);
 - creates the target `PersistentVolume` + `PersistentVolumeClaim`
   (explicit binding, no `dataSourceRef`, no temporary `VolumeSnapshot`);
+- re-reads the request again after `CreateVolume` and right before creating the
+  claim, and creates no claim when the request is over (see "Volume of a
+  request that is over");
 - emits Kubernetes events; is idempotent / retry-safe.
 
 The PV carries the same StorageClass secret references as one upstream
@@ -129,6 +132,31 @@ When the admission chain admits the claim with a different class (the
 the project lost with the project default), the PV keeps the requested class
 and binds anyway, because it is pre-bound by `claimRef`; the executor reports
 `VRRStorageClassReplaced` with both names.
+
+### Volume of a request that is over
+
+A request may fail or be deleted while `CreateVolume` runs. The executor reads
+it from the API server after the call and right before creating the claim. The
+request is over when it is `Ready=False`, being deleted, gone or re-created
+with another UID; a failed read is retried, not taken for a deletion. For such
+a request the executor creates no claim, **never deletes the volume** and
+reports it with a `VRRVolumeKept` event and a log line:
+
+- after a successful `CreateVolume`: the volume ID; no PV is created;
+- after a failed one: the volume name, as the driver may have created it;
+- when the PV exists: the volume ID, and the PV is switched to `Retain`, so
+  that a claim created later under the target name does not take the volume
+  with it. This is done only if the PV name holds the whole request UID, the
+  driver and the `claimRef` match and no claim has bound the PV, with a patch
+  conditional on `resourceVersion`.
+
+Without a PV the provisioner cannot delete the volume, and it deletes the
+volume of a PV only in the `Released` phase with the `Delete` policy.
+
+Limits, as the executor keeps no state: there is no event if a `CreateVolume`
+that timed out is followed by the end of the request before the next attempt,
+or if the executor stops before reporting; and a request that ends between
+the last check and the creation of the claim still gets one.
 
 The executor **never writes VRR status** — that is owned by the
 storage-foundation VRR controller, which observes the bound target PVC

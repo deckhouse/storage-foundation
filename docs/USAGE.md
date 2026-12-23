@@ -833,3 +833,18 @@ Delete the DataImport or DataExport normally. If the object remains in `Terminat
 objects and contact the administrator. Removing a finalizer is a last resort only after inspecting dependent objects;
 otherwise temporary PVCs, PVs, or Pods may remain in the cluster. Do not delete a PVC merely because of its name or an
 `app: data-importer` label.
+
+### A volume is left after a failed or deleted restore
+
+If a VolumeRestoreRequest (the module also creates one to export a snapshot) fails or is deleted while the storage is still creating the volume, the module does not create a PersistentVolumeClaim for that volume and does not delete the volume: the data may be needed. The volume is named in the `VRRVolumeKept` event of the VolumeRestoreRequest and in the log of the `provisioner` container of the CSI controller:
+
+```shell
+d8 k get events -A --field-selector reason=VRRVolumeKept
+```
+
+If a PersistentVolume was already created for the volume and no claim has bound it, its reclaim policy is changed to `Retain`. If nobody needs the volume, delete that PersistentVolume and then the volume on the storage side.
+
+Limitations:
+
+- There may be no event if creating the volume timed out before the request ended or if the CSI controller was restarted meanwhile. To find such a volume, look on the storage for a volume that no PersistentVolume refers to; with most drivers its name contains the UID of the VolumeRestoreRequest.
+- If the request ends in the short moment between the last check and the creation of the PersistentVolumeClaim, the claim still appears.

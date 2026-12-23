@@ -290,10 +290,10 @@ index 6ef3c9f..617f978 100644
  golang.org/x/xerrors v0.0.0-20191204190536-9bdfabe68543/go.mod h1:I/5z698sn9Ka8TeJc9MKroUUfqBBauWjQqLJ2OPfmY0=
 diff --git a/pkg/controller/vrr_handler.go b/pkg/controller/vrr_handler.go
 new file mode 100644
-index 0000000..fdc6e27
+index 0000000..8d9cfd6
 --- /dev/null
 +++ b/pkg/controller/vrr_handler.go
-@@ -0,0 +1,1110 @@
+@@ -0,0 +1,1278 @@
 +/*
 +Copyright 2025 Flant JSC
 +
@@ -314,10 +314,12 @@ index 0000000..fdc6e27
 +
 +import (
 +	"context"
++	"encoding/json"
 +	"errors"
 +	"fmt"
 +	"maps"
 +	"strings"
++	"sync"
 +	"time"
 +
 +	"github.com/container-storage-interface/spec/lib/go/csi"
@@ -339,6 +341,7 @@ index 0000000..fdc6e27
 +	storagelistersv1 "k8s.io/client-go/listers/storage/v1"
 +	"k8s.io/client-go/tools/cache"
 +	"k8s.io/client-go/tools/record"
++	"k8s.io/client-go/util/retry"
 +	"k8s.io/client-go/util/workqueue"
 +	"k8s.io/klog/v2"
 +
@@ -395,6 +398,9 @@ index 0000000..fdc6e27
 +	vrrIndexer   cache.Indexer
 +	vrrHasSynced cache.InformerSynced
 +	queue        workqueue.TypedRateLimitingInterface[string]
++
++	// keptPVs holds the UIDs of the requests whose PV is already kept and reported.
++	keptPVs sync.Map
 +}
 +
 +// NewVRRExecutor creates a new VRR executor and registers the enqueue handlers on
@@ -564,8 +570,8 @@ index 0000000..fdc6e27
 +
 +	// Skip VRRs already driven to a terminal state by the controller (read-only).
 +	if isTerminalVRR(vrr.Status.Conditions) {
-+		klog.V(4).Infof("VRR %s/%s is terminal, skipping", vrr.Namespace, vrr.Name)
-+		return nil
++		klog.V(4).Infof("VRR %s/%s is terminal, not restoring", vrr.Namespace, vrr.Name)
++		return e.keepUnclaimedPV(ctx, vrr)
 +	}
 +
 +	// VolumeMode is required: the executor builds CSI VolumeCapabilities from it and
@@ -747,7 +753,7 @@ index 0000000..fdc6e27
 +		return err
 +	}
 +
-+	return e.createPVCFromVRR(ctx, vrr, pv)
++	return e.claimPV(ctx, vrr, pv)
 +}
 +
 +// getVolumeCapabilitiesFromVRR builds CSI VolumeCapabilities from the VRR spec.
@@ -938,7 +944,7 @@ index 0000000..fdc6e27
 +		return err
 +	}
 +
-+	return e.createPVCFromVRR(ctx, vrr, pv)
++	return e.claimPV(ctx, vrr, pv)
 +}
 +
 +// ensurePV idempotently provisions the target PV: it returns an existing PV if one
@@ -1002,12 +1008,36 @@ index 0000000..fdc6e27
 +	klog.V(2).Infof("ensurePV: calling CSI CreateVolume for VRR %s/%s, volumeName %s", vrr.Namespace, vrr.Name, pvName)
 +	rep, err := e.csiClient.CreateVolume(createCtx, &req)
 +	if err != nil {
-+		return nil, fmt.Errorf("CSI CreateVolume failed: %w", err)
++		err = fmt.Errorf("CSI CreateVolume failed: %w", err)
++		state, stateErr := e.vrrState(ctx, vrr)
++		if stateErr != nil {
++			return nil, errors.Join(err, stateErr)
++		}
++		if state == vrrActive {
++			return nil, err
++		}
++		if state == vrrOver {
++			// The driver may have created the volume all the same, e.g. after a timeout.
++			e.reportKeptVolume(vrr, "volume named %s may have been left on the storage: %v", pvName, err)
++		}
++		return nil, errVRRNotRestorable
 +	}
 +	if rep.Volume == nil {
 +		return nil, fmt.Errorf("CSI CreateVolume returned nil volume")
 +	}
 +	klog.V(2).Infof("ensurePV: CSI CreateVolume succeeded for VRR %s/%s, volumeHandle %s", vrr.Namespace, vrr.Name, rep.Volume.VolumeId)
++
++	// The call may have taken minutes, and the request may be over by now.
++	state, err := e.vrrState(ctx, vrr)
++	if err != nil {
++		return nil, err
++	}
++	if state != vrrActive {
++		if state == vrrOver {
++			e.reportKeptVolume(vrr, "volume %s (name %s) is left on the storage without a PersistentVolume", rep.Volume.VolumeId, pvName)
++		}
++		return nil, errVRRNotRestorable
++	}
 +
 +	pv, err := createPVFromCSIResponse(rep.Volume, sc, pvName, e.driverName, e.identity, volumeCaps, fsType, accessModes, capacityBytes,
 +		secretRefs)
@@ -1042,6 +1072,144 @@ index 0000000..fdc6e27
 +	klog.V(2).Infof("ensurePV: created PV %s for VRR %s/%s", pvName, vrr.Namespace, vrr.Name)
 +	e.eventRecorder.Eventf(vrr, v1.EventTypeNormal, "VRRPVCreated", "%s", pvCreatedMessage)
 +	return createdPV, nil
++}
++
++// vrrRequestState is what the API server says about a request, unlike the informer cache, which may lag.
++type vrrRequestState int
++
++const (
++	vrrActive vrrRequestState = iota
++	// vrrCompleted: the restore succeeded, its volume is in use.
++	vrrCompleted
++	// vrrOver: the request failed, is being deleted, is gone or re-created with another UID.
++	vrrOver
++)
++
++func (e *VRRExecutor) vrrState(ctx context.Context, vrr *storagev1alpha1.VolumeRestoreRequest) (vrrRequestState, error) {
++	u, err := e.vrrClient.Resource(vrrResource).Namespace(vrr.Namespace).Get(ctx, vrr.Name, metav1.GetOptions{})
++	if apierrors.IsNotFound(err) {
++		return vrrOver, nil
++	}
++	if err != nil {
++		return vrrActive, fmt.Errorf("failed to re-read VolumeRestoreRequest %s/%s: %w", vrr.Namespace, vrr.Name, err)
++	}
++	if u.GetUID() != vrr.UID {
++		return vrrOver, nil
++	}
++	current := &storagev1alpha1.VolumeRestoreRequest{}
++	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.UnstructuredContent(), current); err != nil {
++		return vrrActive, fmt.Errorf("failed to convert VolumeRestoreRequest %s/%s: %w", vrr.Namespace, vrr.Name, err)
++	}
++	switch {
++	case meta.IsStatusConditionTrue(current.Status.Conditions, storagev1alpha1.ConditionTypeReady):
++		return vrrCompleted, nil
++	case isTerminalVRR(current.Status.Conditions), current.DeletionTimestamp != nil:
++		return vrrOver, nil
++	}
++	return vrrActive, nil
++}
++
++// claimPV creates the target claim unless the request is over by now. The executor never deletes the volume
++// of such a request: it cannot prove that nobody needs the data.
++func (e *VRRExecutor) claimPV(ctx context.Context, vrr *storagev1alpha1.VolumeRestoreRequest, pv *v1.PersistentVolume) error {
++	state, err := e.vrrState(ctx, vrr)
++	if err != nil {
++		return err
++	}
++	switch state {
++	case vrrOver:
++		return e.keepPV(ctx, vrr, pv.Name)
++	case vrrCompleted:
++		return nil
++	}
++	return e.createPVCFromVRR(ctx, vrr, pv)
++}
++
++// keepUnclaimedPV keeps the PV of a failed request that an earlier attempt has left without a claim.
++func (e *VRRExecutor) keepUnclaimedPV(ctx context.Context, vrr *storagev1alpha1.VolumeRestoreRequest) error {
++	if meta.IsStatusConditionTrue(vrr.Status.Conditions, storagev1alpha1.ConditionTypeReady) {
++		return nil
++	}
++	if _, kept := e.keptPVs.Load(vrr.UID); kept {
++		return nil
++	}
++	pvName, err := makeVolumeName(e.volumeNamePrefix, string(vrr.UID), e.volumeNameUUIDLength)
++	if err != nil {
++		return fmt.Errorf("failed to generate volume name: %w", err)
++	}
++	pv, err := e.kubeClient.CoreV1().PersistentVolumes().Get(ctx, pvName, metav1.GetOptions{})
++	if apierrors.IsNotFound(err) {
++		return nil
++	}
++	if err != nil {
++		return fmt.Errorf("failed to get PV %s: %w", pvName, err)
++	}
++	if !e.isUnclaimedPVOf(vrr, pv) {
++		return nil
++	}
++	return e.keepPV(ctx, vrr, pvName)
++}
++
++// keepPV switches the PV of a request that is over to the Retain policy, so that a claim created later under
++// the target name does not take the volume with it when it is deleted. A PV that is not certain to be created
++// by this request, or that a claim has bound, is left as it is.
++func (e *VRRExecutor) keepPV(ctx context.Context, vrr *storagev1alpha1.VolumeRestoreRequest, pvName string) error {
++	var volumeID, outcome string
++	retriable := func(err error) bool { return !apierrors.IsNotFound(err) && !apierrors.IsForbidden(err) }
++	err := retry.OnError(retry.DefaultBackoff, retriable, func() error {
++		pv, err := e.kubeClient.CoreV1().PersistentVolumes().Get(ctx, pvName, metav1.GetOptions{})
++		if err != nil {
++			return err
++		}
++		if pv.Spec.CSI != nil {
++			volumeID = pv.Spec.CSI.VolumeHandle
++		}
++		if !e.isUnclaimedPVOf(vrr, pv) {
++			outcome = "is left as it is: a claim has bound it, or it may belong to another request"
++			return nil
++		}
++		outcome = "is kept with the Retain policy"
++		if pv.Spec.PersistentVolumeReclaimPolicy == v1.PersistentVolumeReclaimRetain {
++			return nil
++		}
++		// The resource version makes the patch fail if a claim binds the PV meanwhile.
++		patch, err := json.Marshal(map[string]any{
++			"metadata": map[string]any{"resourceVersion": pv.ResourceVersion},
++			"spec":     map[string]any{"persistentVolumeReclaimPolicy": v1.PersistentVolumeReclaimRetain},
++		})
++		if err != nil {
++			return err
++		}
++		_, err = e.kubeClient.CoreV1().PersistentVolumes().Patch(ctx, pvName, types.MergePatchType, patch, metav1.PatchOptions{})
++		return err
++	})
++	if err != nil {
++		e.reportKeptVolume(vrr, "volume %s is left on the storage, but PersistentVolume %s could not be switched to the Retain policy: %v", volumeID, pvName, err)
++		return fmt.Errorf("failed to switch PV %s to the Retain policy: %w", pvName, err)
++	}
++	e.keptPVs.Store(vrr.UID, struct{}{})
++	e.reportKeptVolume(vrr, "volume %s is left on the storage, PersistentVolume %s %s", volumeID, pvName, outcome)
++	return nil
++}
++
++// isUnclaimedPVOf reports whether the PV was certainly created by this request and no claim has bound it.
++func (e *VRRExecutor) isUnclaimedPVOf(vrr *storagev1alpha1.VolumeRestoreRequest, pv *v1.PersistentVolume) bool {
++	uid := string(vrr.UID)
++	// --volume-name-uuid-length may cut the UID, and then the name proves nothing.
++	if !strings.Contains(pv.Name, uid) && !strings.Contains(pv.Name, strings.ReplaceAll(uid, "-", "")) {
++		return false
++	}
++	ref := pv.Spec.ClaimRef
++	return pv.Spec.CSI != nil && pv.Spec.CSI.Driver == e.driverName &&
++		ref != nil && ref.UID == "" && ref.Namespace == vrrTargetNamespace(vrr) && ref.Name == vrrTargetPVCName(vrr)
++}
++
++// reportKeptVolume tells about a volume nobody will delete automatically. Events expire, so it is logged too.
++func (e *VRRExecutor) reportKeptVolume(vrr *storagev1alpha1.VolumeRestoreRequest, format string, args ...any) {
++	message := fmt.Sprintf(format, args...)
++	klog.Warningf("VRR %s/%s (UID %s) is over: %s", vrr.Namespace, vrr.Name, vrr.UID, message)
++	e.eventRecorder.Eventf(vrr, v1.EventTypeWarning, "VRRVolumeKept",
++		"The request failed or was deleted during the restore; %s. Delete it by hand if nobody needs it", message)
 +}
 +
 +// createPVCFromVRR creates a PersistentVolumeClaim bound to the restored PV.
@@ -1385,7 +1553,7 @@ index 0000000..fdc6e27
 +	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.UnstructuredContent(), current); err != nil {
 +		return fmt.Errorf("failed to convert VolumeRestoreRequest %s/%s: %w", vrr.Namespace, vrr.Name, err)
 +	}
-+	if current.UID != vrr.UID || current.Generation != vrr.Generation ||
++	if current.UID != vrr.UID || current.Generation != vrr.Generation || current.DeletionTimestamp != nil ||
 +		isTerminalVRR(current.Status.Conditions) || !vrrSourceVerified(current) {
 +		klog.V(2).Infof("VRR %s/%s changed or is no longer verified, not restoring", vrr.Namespace, vrr.Name)
 +		return errVRRNotRestorable
@@ -3610,5 +3778,432 @@ index 0000000..eb76747
 +				t.Fatalf("an unverified request must wait for the controller without a retry, got: %v", err)
 +			}
 +		})
++	}
++}
+diff --git a/pkg/controller/vrr_kept_volume_test.go b/pkg/controller/vrr_kept_volume_test.go
+new file mode 100644
+index 0000000..8ca0f09
+--- /dev/null
++++ b/pkg/controller/vrr_kept_volume_test.go
+@@ -0,0 +1,421 @@
++/*
++Copyright 2026 Flant JSC
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package controller
++
++import (
++	"context"
++	"errors"
++	"strings"
++	"testing"
++
++	"github.com/container-storage-interface/spec/lib/go/csi"
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	v1 "k8s.io/api/core/v1"
++	apierrors "k8s.io/apimachinery/pkg/api/errors"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/apimachinery/pkg/runtime"
++	dynamicfake "k8s.io/client-go/dynamic/fake"
++	fakeclientset "k8s.io/client-go/kubernetes/fake"
++	clienttesting "k8s.io/client-go/testing"
++	"k8s.io/client-go/tools/record"
++
++	storagev1alpha1 "github.com/deckhouse/storage-foundation/api/v1alpha1"
++	snapfake "github.com/kubernetes-csi/external-snapshotter/client/v8/clientset/versioned/fake"
++)
++
++const keptTestVolumeID = "kept-volume-id"
++
++type keptTestEnv struct {
++	*testing.T
++	kube     *fakeclientset.Clientset
++	events   *record.FakeRecorder
++	executor *VRRExecutor
++	vrr      *storagev1alpha1.VolumeRestoreRequest
++	pvName   string
++	creates  int
++	// onCreate runs inside CreateVolume, after the volume exists.
++	onCreate func() error
++}
++
++func newKeptTestEnv(t *testing.T, sourceKind string) *keptTestEnv {
++	t.Helper()
++	env := &keptTestEnv{
++		T:      t,
++		kube:   fakeclientset.NewSimpleClientset(csiPV("source", vrrTestVolumeHandle)),
++		events: record.NewFakeRecorder(100),
++		vrr:    createTestVRR("test-vrr", vrrTestTargetNamespace, sourceKind, "source"),
++	}
++	env.pvName = expectedPVName(t, env.vrr)
++	sc := ourStorageClass()
++	policy := v1.PersistentVolumeReclaimDelete
++	sc.ReclaimPolicy = &policy
++	scLister := NewMockStorageClassLister(nil)
++	scLister.storageClasses[vrrTestStorageClass] = sc
++	driver := &mockControllerClient{createVolumeFunc: func(context.Context, *csi.CreateVolumeRequest) (*csi.CreateVolumeResponse, error) {
++		env.creates++
++		if env.onCreate != nil {
++			if err := env.onCreate(); err != nil {
++				return nil, err
++			}
++		}
++		return &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: keptTestVolumeID, CapacityBytes: 1 << 30}}, nil
++	}}
++	env.executor = newTestExecutor(driver, scLister, env.kube, snapfake.NewSimpleClientset(readyVSC("source", vrrTestSnapshotHandle)), env.events)
++	storeVRR(t, env.executor, env.vrr)
++	return env
++}
++
++// reconcile works with the request as the informer cache still shows it: active.
++func (env *keptTestEnv) reconcile() error {
++	return env.executor.reconcile(context.Background(), env.vrr)
++}
++
++func (env *keptTestEnv) mustReconcile() {
++	env.Helper()
++	if err := env.reconcile(); err != nil {
++		env.Fatalf("reconcile failed: %v", err)
++	}
++}
++
++func (env *keptTestEnv) withReady(ready metav1.ConditionStatus) *storagev1alpha1.VolumeRestoreRequest {
++	vrr := env.vrr.DeepCopy()
++	vrr.Status.Conditions = append(vrr.Status.Conditions,
++		metav1.Condition{Type: storagev1alpha1.ConditionTypeReady, Status: ready, Reason: "Test"})
++	return vrr
++}
++
++func (env *keptTestEnv) deleteVRR() {
++	env.Helper()
++	err := env.executor.vrrClient.Resource(vrrResource).Namespace(env.vrr.Namespace).Delete(context.Background(), env.vrr.Name, metav1.DeleteOptions{})
++	if err != nil {
++		env.Fatal(err)
++	}
++}
++
++func (env *keptTestEnv) failVRRReads() *bool {
++	failing := true
++	env.executor.vrrClient.(*dynamicfake.FakeDynamicClient).PrependReactor("get", vrrResource.Resource,
++		func(clienttesting.Action) (bool, runtime.Object, error) {
++			if failing {
++				return true, nil, errors.New("the API server is not available")
++			}
++			return false, nil, nil
++		})
++	return &failing
++}
++
++func (env *keptTestEnv) pv() *v1.PersistentVolume {
++	env.Helper()
++	pv, err := env.kube.CoreV1().PersistentVolumes().Get(context.Background(), env.pvName, metav1.GetOptions{})
++	if apierrors.IsNotFound(err) {
++		return nil
++	}
++	if err != nil {
++		env.Fatal(err)
++	}
++	return pv
++}
++
++// restoredPV creates the PV an earlier attempt of this request has left without a claim.
++func (env *keptTestEnv) restoredPV(change func(pv *v1.PersistentVolume)) {
++	env.Helper()
++	pv := csiPV(env.pvName, keptTestVolumeID)
++	pv.Spec.PersistentVolumeReclaimPolicy = v1.PersistentVolumeReclaimDelete
++	pv.Spec.ClaimRef = &v1.ObjectReference{Kind: "PersistentVolumeClaim", APIVersion: "v1", Namespace: vrrTestTargetNamespace, Name: vrrTestTargetPVCName}
++	if change != nil {
++		change(pv)
++	}
++	if _, err := env.kube.CoreV1().PersistentVolumes().Create(context.Background(), pv, metav1.CreateOptions{}); err != nil {
++		env.Fatal(err)
++	}
++}
++
++func (env *keptTestEnv) assertPolicy(want v1.PersistentVolumeReclaimPolicy) {
++	env.Helper()
++	pv := env.pv()
++	if pv == nil {
++		env.Fatal("the PV is gone")
++	}
++	if got := pv.Spec.PersistentVolumeReclaimPolicy; got != want {
++		env.Errorf("reclaim policy = %s, want %s", got, want)
++	}
++}
++
++// assertReported checks that there is exactly one VRRVolumeKept event and that it names the volume.
++func (env *keptTestEnv) assertReported(name string) {
++	env.Helper()
++	if got := env.keptEvents(); len(got) != 1 || !strings.Contains(got[0], name) {
++		env.Errorf("VRRVolumeKept events %q, want one that names %s", got, name)
++	}
++}
++
++func (env *keptTestEnv) keptEvents() []string {
++	var kept []string
++	for {
++		select {
++		case event := <-env.events.Events:
++			if strings.Contains(event, "VRRVolumeKept") {
++				kept = append(kept, event)
++			}
++		default:
++			return kept
++		}
++	}
++}
++
++// overVariants are the ways a request ends without success.
++func overVariants() map[string]func(env *keptTestEnv) {
++	return map[string]func(env *keptTestEnv){
++		"failed":  func(env *keptTestEnv) { storeVRR(env.T, env.executor, env.withReady(metav1.ConditionFalse)) },
++		"deleted": func(env *keptTestEnv) { env.deleteVRR() },
++		"being deleted": func(env *keptTestEnv) {
++			vrr := env.vrr.DeepCopy()
++			now := metav1.Now()
++			vrr.DeletionTimestamp = &now
++			vrr.Finalizers = []string{"test/finalizer"}
++			storeVRR(env.T, env.executor, vrr)
++		},
++		"re-created": func(env *keptTestEnv) {
++			env.deleteVRR()
++			vrr := env.vrr.DeepCopy()
++			vrr.UID = "another-uid"
++			storeVRR(env.T, env.executor, vrr)
++		},
++	}
++}
++
++func TestKeptVolume_RequestIsOverDuringCreateVolume(t *testing.T) {
++	for _, kind := range []string{"VolumeSnapshotContent", "PersistentVolume"} {
++		for name, finish := range overVariants() {
++			t.Run(kind+"/"+name, func(t *testing.T) {
++				env := newKeptTestEnv(t, kind)
++				env.onCreate = func() error { finish(env); return nil }
++				env.mustReconcile()
++				assertNoPVC(t, env.kube)
++				if env.pv() != nil {
++					t.Error("a PV is created for a request that is over")
++				}
++				env.assertReported(keptTestVolumeID)
++
++				env.mustReconcile()
++				assertNoPVC(t, env.kube)
++				if env.creates != 1 {
++					t.Errorf("CreateVolume was called %d times, want 1", env.creates)
++				}
++			})
++		}
++	}
++}
++
++func TestKeptVolume_CreateVolumeFailsAfterRequestIsOver(t *testing.T) {
++	for name, finish := range overVariants() {
++		t.Run(name, func(t *testing.T) {
++			env := newKeptTestEnv(t, "VolumeSnapshotContent")
++			env.onCreate = func() error { finish(env); return status.Error(codes.DeadlineExceeded, "timeout") }
++			env.mustReconcile()
++			assertNoPVC(t, env.kube)
++			env.assertReported(env.pvName)
++		})
++	}
++}
++
++func TestKeptVolume_ActiveRequestRetriesCreateVolume(t *testing.T) {
++	env := newKeptTestEnv(t, "VolumeSnapshotContent")
++	env.onCreate = func() error { return status.Error(codes.DeadlineExceeded, "timeout") }
++	if err := env.reconcile(); err == nil {
++		t.Fatal("a timeout must be retried")
++	}
++	env.onCreate = nil
++	env.mustReconcile()
++	assertPVCBoundTo(t, env.kube, env.pvName)
++	env.assertPolicy(v1.PersistentVolumeReclaimDelete)
++	if kept := env.keptEvents(); len(kept) != 0 {
++		t.Errorf("unexpected events %q", kept)
++	}
++}
++
++func TestKeptVolume_RequestIsOverBeforeClaim(t *testing.T) {
++	for _, kind := range []string{"VolumeSnapshotContent", "PersistentVolume"} {
++		for name, finish := range overVariants() {
++			t.Run(kind+"/"+name, func(t *testing.T) {
++				env := newKeptTestEnv(t, kind)
++				env.kube.PrependReactor("create", "persistentvolumes", func(clienttesting.Action) (bool, runtime.Object, error) {
++					finish(env)
++					return false, nil, nil
++				})
++				env.mustReconcile()
++				assertNoPVC(t, env.kube)
++				env.assertPolicy(v1.PersistentVolumeReclaimRetain)
++				env.assertReported(keptTestVolumeID)
++			})
++		}
++	}
++}
++
++func TestKeptVolume_ExistingPVOfFinishedRequest(t *testing.T) {
++	for name, finish := range overVariants() {
++		t.Run(name, func(t *testing.T) {
++			env := newKeptTestEnv(t, "VolumeSnapshotContent")
++			env.restoredPV(nil)
++			finish(env)
++			env.mustReconcile()
++			assertNoPVC(t, env.kube)
++			env.assertPolicy(v1.PersistentVolumeReclaimRetain)
++			env.assertReported(keptTestVolumeID)
++		})
++	}
++	// The claim could not be created, and by the next attempt the cache shows the failure.
++	for _, policy := range []v1.PersistentVolumeReclaimPolicy{v1.PersistentVolumeReclaimDelete, v1.PersistentVolumeReclaimRetain} {
++		t.Run("failed, fresh cache, policy "+string(policy), func(t *testing.T) {
++			env := newKeptTestEnv(t, "VolumeSnapshotContent")
++			env.restoredPV(func(pv *v1.PersistentVolume) { pv.Spec.PersistentVolumeReclaimPolicy = policy })
++			env.vrr = env.withReady(metav1.ConditionFalse)
++			env.mustReconcile()
++			env.mustReconcile()
++			env.assertPolicy(v1.PersistentVolumeReclaimRetain)
++			env.assertReported(keptTestVolumeID)
++		})
++	}
++}
++
++// A PV that is not certain to be made by this request, or that a claim has bound, is not changed.
++func TestKeptVolume_DoubtfulPVIsNotChanged(t *testing.T) {
++	for name, change := range map[string]func(pv *v1.PersistentVolume){
++		"bound":          func(pv *v1.PersistentVolume) { pv.Spec.ClaimRef.UID = "claim-uid" },
++		"another claim":  func(pv *v1.PersistentVolume) { pv.Spec.ClaimRef.Name = "another" },
++		"no claim":       func(pv *v1.PersistentVolume) { pv.Spec.ClaimRef = nil },
++		"another driver": func(pv *v1.PersistentVolume) { pv.Spec.CSI.Driver = "another" },
++	} {
++		for _, freshCache := range []bool{false, true} {
++			t.Run(name+map[bool]string{false: "", true: ", fresh cache"}[freshCache], func(t *testing.T) {
++				env := newKeptTestEnv(t, "VolumeSnapshotContent")
++				env.restoredPV(change)
++				failed := env.withReady(metav1.ConditionFalse)
++				storeVRR(t, env.executor, failed)
++				if freshCache {
++					env.vrr = failed
++				}
++				env.mustReconcile()
++				assertNoPVC(t, env.kube)
++				env.assertPolicy(v1.PersistentVolumeReclaimDelete)
++			})
++		}
++	}
++	t.Run("the name holds a part of the UID", func(t *testing.T) {
++		env := newKeptTestEnv(t, "VolumeSnapshotContent")
++		env.executor.volumeNameUUIDLength = 8
++		name, err := makeVolumeName(vrrTestVolumePrefix, string(env.vrr.UID), 8)
++		if err != nil {
++			t.Fatal(err)
++		}
++		env.pvName = name
++		env.restoredPV(nil)
++		storeVRR(t, env.executor, env.withReady(metav1.ConditionFalse))
++		env.mustReconcile()
++		assertNoPVC(t, env.kube)
++		env.assertPolicy(v1.PersistentVolumeReclaimDelete)
++	})
++}
++
++// A claim binds the PV between the check and the patch.
++func TestKeptVolume_PVBoundMeanwhile(t *testing.T) {
++	env := newKeptTestEnv(t, "VolumeSnapshotContent")
++	env.restoredPV(func(pv *v1.PersistentVolume) { pv.ResourceVersion = "7" })
++	storeVRR(t, env.executor, env.withReady(metav1.ConditionFalse))
++	gvr := v1.SchemeGroupVersion.WithResource("persistentvolumes")
++	env.kube.PrependReactor("patch", "persistentvolumes", func(action clienttesting.Action) (bool, runtime.Object, error) {
++		if patch := string(action.(clienttesting.PatchAction).GetPatch()); !strings.Contains(patch, `"resourceVersion":"7"`) {
++			t.Errorf("the patch %s is not conditional", patch)
++		}
++		obj, err := env.kube.Tracker().Get(gvr, "", env.pvName)
++		if err != nil {
++			return true, nil, err
++		}
++		pv := obj.(*v1.PersistentVolume).DeepCopy()
++		pv.Spec.ClaimRef.UID = "claim-uid"
++		pv.ResourceVersion = "8"
++		if err := env.kube.Tracker().Update(gvr, pv, ""); err != nil {
++			return true, nil, err
++		}
++		return true, nil, apierrors.NewConflict(gvr.GroupResource(), env.pvName, errors.New("changed"))
++	})
++	env.mustReconcile()
++	env.assertPolicy(v1.PersistentVolumeReclaimDelete)
++	env.assertReported(keptTestVolumeID)
++}
++
++func TestKeptVolume_RetainFailureIsReportedAndRetried(t *testing.T) {
++	env := newKeptTestEnv(t, "VolumeSnapshotContent")
++	env.restoredPV(nil)
++	storeVRR(t, env.executor, env.withReady(metav1.ConditionFalse))
++	env.kube.PrependReactor("patch", "persistentvolumes", func(clienttesting.Action) (bool, runtime.Object, error) {
++		return true, nil, errors.New("the API server is not available")
++	})
++	if err := env.reconcile(); err == nil {
++		t.Error("the failure must be retried")
++	}
++	env.assertReported(keptTestVolumeID)
++}
++
++func TestKeptVolume_UnreadableRequestIsRetried(t *testing.T) {
++	for name, createErr := range map[string]error{"created": nil, "timeout": status.Error(codes.DeadlineExceeded, "timeout")} {
++		t.Run("after CreateVolume/"+name, func(t *testing.T) {
++			env := newKeptTestEnv(t, "VolumeSnapshotContent")
++			var failing *bool
++			env.onCreate = func() error { failing = env.failVRRReads(); return createErr }
++			if err := env.reconcile(); err == nil {
++				t.Fatal("the request must be read before going on")
++			}
++			assertNoPVC(t, env.kube)
++			if env.pv() != nil || len(env.keptEvents()) != 0 {
++				t.Error("an unreadable request is taken for a finished one")
++			}
++			*failing = false
++			env.onCreate = nil
++			env.mustReconcile()
++			assertPVCBoundTo(t, env.kube, env.pvName)
++		})
++	}
++	t.Run("before the claim", func(t *testing.T) {
++		env := newKeptTestEnv(t, "VolumeSnapshotContent")
++		env.restoredPV(nil)
++		failing := env.failVRRReads()
++		if err := env.reconcile(); err == nil {
++			t.Fatal("the request must be read before going on")
++		}
++		assertNoPVC(t, env.kube)
++		env.assertPolicy(v1.PersistentVolumeReclaimDelete)
++		*failing = false
++		env.mustReconcile()
++		assertPVCBoundTo(t, env.kube, env.pvName)
++	})
++}
++
++func TestKeptVolume_CompletedRequestIsNotTouched(t *testing.T) {
++	env := newKeptTestEnv(t, "VolumeSnapshotContent")
++	env.restoredPV(nil)
++	completed := env.withReady(metav1.ConditionTrue)
++	storeVRR(t, env.executor, completed)
++	env.mustReconcile()
++	env.vrr = completed
++	env.mustReconcile()
++	env.assertPolicy(v1.PersistentVolumeReclaimDelete)
++	if kept := env.keptEvents(); len(kept) != 0 {
++		t.Errorf("unexpected events %q", kept)
 +	}
 +}
