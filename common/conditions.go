@@ -79,6 +79,14 @@ const (
 )
 
 const (
+	// Outcomes of the check of a public URL. They are not reasons of a condition in status: the CRD of an older
+	// version rejects a condition it does not know, and after a rollback the export could not even expire.
+	ReasonServerReached        ConditionReason = "ServerReached"
+	ReasonIngressUnreachable   ConditionReason = "IngressUnreachable"
+	ReasonUnrecognizedResponse ConditionReason = "UnrecognizedResponse"
+)
+
+const (
 	ConditionReady          ConditionType = "Ready"
 	ConditionUploadFinished ConditionType = "UploadFinished"
 	ConditionCompleted      ConditionType = "Completed"

@@ -126,7 +126,7 @@ func attachedVA(pvName string) *storagev1.VolumeAttachment {
 func TestValidateUserPVCAndGetPV_AttachedVolumeHoldsTheClaim(t *testing.T) {
 	r, pvc := newPVCValidationReconciler(t, attachedVA(testUserPVName))
 
-	pv, err := r.validateUserPVCAndGetPV(context.Background(), pvc)
+	pv, err := r.validateUserPVCAndGetPV(context.Background(), pvc, dataExportName)
 	require.ErrorIs(t, err, ErrPVCValidationFailed)
 	assert.Nil(t, pv)
 	assert.Contains(t, err.Error(), "volumeAttachments with status True: csi-attachment")
@@ -136,7 +136,7 @@ func TestValidateUserPVCAndGetPV_FinishedPodDoesNotHoldTheClaim(t *testing.T) {
 	done := podWithClaim("writer", testUserPVCName, corev1.PodSucceeded)
 	r, pvc := newPVCValidationReconciler(t, &done)
 
-	pv, err := r.validateUserPVCAndGetPV(context.Background(), pvc)
+	pv, err := r.validateUserPVCAndGetPV(context.Background(), pvc, dataExportName)
 	require.NoError(t, err)
 	require.NotNil(t, pv)
 	assert.Equal(t, testUserPVName, pv.Name)
@@ -146,7 +146,7 @@ func TestValidateUserPVCAndGetPV_RunningPodHoldsTheClaim(t *testing.T) {
 	running := podWithClaim("writer", testUserPVCName, corev1.PodRunning)
 	r, pvc := newPVCValidationReconciler(t, &running)
 
-	pv, err := r.validateUserPVCAndGetPV(context.Background(), pvc)
+	pv, err := r.validateUserPVCAndGetPV(context.Background(), pvc, dataExportName)
 	require.ErrorIs(t, err, ErrPVCValidationFailed)
 	assert.Nil(t, pv)
 	assert.Contains(t, err.Error(), "occupied by pods writer")
@@ -158,7 +158,7 @@ func TestValidateUserPVCAndGetPV_FinishedPodStillAttached(t *testing.T) {
 	done := podWithClaim("writer", testUserPVCName, corev1.PodSucceeded)
 	r, pvc := newPVCValidationReconciler(t, &done, attachedVA(testUserPVName))
 
-	pv, err := r.validateUserPVCAndGetPV(context.Background(), pvc)
+	pv, err := r.validateUserPVCAndGetPV(context.Background(), pvc, dataExportName)
 	require.ErrorIs(t, err, ErrPVCValidationFailed)
 	assert.Nil(t, pv)
 	assert.Contains(t, err.Error(), "volumeAttachments with status True: csi-attachment")

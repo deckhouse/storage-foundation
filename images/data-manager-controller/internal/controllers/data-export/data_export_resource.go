@@ -28,6 +28,7 @@ import (
 	virtv1alpha2 "github.com/deckhouse/virtualization/api/core/v1alpha2"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
@@ -143,6 +144,25 @@ var (
 	ErrTerminal = errors.New("terminal")
 )
 
+const readyMessage = "Server is ready and export started"
+
+// setReadyMessage changes only the message of Ready=True: its status and reason are what clients wait for.
+func setReadyMessage(dataExport *dev1alpha1.DataExport, message string) {
+	ready := meta.FindStatusCondition(dataExport.Status.Conditions, string(ConditionReady))
+	if ready != nil && ready.Status == metav1.ConditionTrue {
+		ready.Message = message
+	}
+}
+
+// clearPublicURL removes the public URL from the status together with the remark about it.
+func clearPublicURL(dataExport *dev1alpha1.DataExport) {
+	dataExport.Status.PublicURL = ""
+	setReadyMessage(dataExport, readyMessage)
+}
+
+// waitPublicURLServing is replaced in tests, which have no ingress to ask.
+var waitPublicURLServing = publish.WaitPublicURLServing
+
 func (r *DataexportReconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ctrl.Result, err error) {
 	logger := log.FromContext(ctx)
 	logger.Info("Start reconciling DataExport resource")
@@ -153,7 +173,10 @@ func (r *DataexportReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		if kubeerrors.IsNotFound(err) {
 			// DataExport resource not found, it may have been deleted after the event was received.
 			logger.Info("DataExport resource not found, checking for orphaned resources")
-			return ctrl.Result{}, r.removeOrphanResources(ctx, req.Namespace, req.Name)
+			return ctrl.Result{}, errors.Join(
+				r.removeOrphanPublicResources(ctx, req.Namespace, req.Name),
+				r.removeOrphanResources(ctx, req.Namespace, req.Name),
+			)
 		}
 		return ctrl.Result{}, fmt.Errorf("failed to get DataExport resource from cache: %w", err)
 	}
@@ -333,11 +356,17 @@ func (r *DataexportReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		logger.Info("Case 4: DataExport resource needs to initial or continue implementation")
 		err = r.implementDataExportProviding(ctx, dataExport, generatedNames)
 		if err != nil {
-			if errors.Is(err, ErrPVCValidationFailed) {
+			// Both are resolved by the user or by another DataExport, so poll at a fixed pace: an error backoff
+			// grows to minutes and would leave the export idle long after the volume is free.
+			if errors.Is(err, ErrPVCValidationFailed) || errors.Is(err, ErrPVConflict) {
+				reason := ReasonValidationFailed
+				if errors.Is(err, ErrPVConflict) {
+					reason = ReasonPVConflict
+				}
 				meta.SetStatusCondition(&dataExport.Status.Conditions, metav1.Condition{
 					Type:               string(ConditionReady),
 					Status:             metav1.ConditionFalse,
-					Reason:             string(ReasonValidationFailed),
+					Reason:             string(reason),
 					Message:            err.Error(),
 					ObservedGeneration: dataExport.Generation,
 				})
@@ -643,7 +672,7 @@ func (r *DataexportReconciler) implementDataExportProviding(ctx context.Context,
 	// set first, that pass never happens and the PV stays untracked for the life of the export.
 	setConditionReadyServerReady(dataExport)
 
-	if err := r.reconcilePublishResources(ctx, dataExport, generatedNames); err != nil {
+	if err := r.reconcilePublishResources(ctx, dataExport, generatedNames, true); err != nil {
 		return err
 	}
 
@@ -679,6 +708,7 @@ func (r *DataexportReconciler) reconcilePodReadyResources(ctx context.Context, d
 			Message:            "Server Deployment missing; re-provisioning",
 			ObservedGeneration: dataExport.Generation,
 		})
+		clearPublicURL(dataExport)
 		return nil
 	}
 
@@ -690,7 +720,7 @@ func (r *DataexportReconciler) reconcilePodReadyResources(ctx context.Context, d
 		return err
 	}
 
-	if err := r.reconcilePublishResources(ctx, dataExport, generatedNames); err != nil {
+	if err := r.reconcilePublishResources(ctx, dataExport, generatedNames, false); err != nil {
 		return err
 	}
 
@@ -737,7 +767,10 @@ func (r *DataexportReconciler) ensureDeploymentTrackingAnnotations(ctx context.C
 // When Publish is true, EnsurePublicURL is called and the resulting URL is written
 // to status (skipped if the URL has not changed). When Publish is false, both
 // resources are deleted and the status URL is cleared.
-func (r *DataexportReconciler) reconcilePublishResources(ctx context.Context, dataExport *dev1alpha1.DataExport, generatedNames Names) error {
+//
+// checkAgain is set when the DataExport was not Ready: whether the URL in status had been checked is no longer
+// known, because Ready said something else since then.
+func (r *DataexportReconciler) reconcilePublishResources(ctx context.Context, dataExport *dev1alpha1.DataExport, generatedNames Names, checkAgain bool) error {
 	serviceCfg, ingressCfg := r.makePublishConfigs(dataExport, generatedNames)
 
 	if dataExport.Spec.Publish {
@@ -755,11 +788,33 @@ func (r *DataexportReconciler) reconcilePublishResources(ctx context.Context, da
 		}
 
 		// skip status update if URL hasn't changed
-		if dataExport.Status.PublicURL == publicURL {
+		if dataExport.Status.PublicURL == publicURL && !checkAgain {
 			return nil
 		}
 
+		// Clients start the transfer as soon as the URL appears, so it must already work by then.
+		verification, err := waitPublicURLServing(ctx, r.Client, ingressCfg.IngressName, publicURL)
+		if err != nil {
+			if errors.Is(err, publish.ErrPublicURLNotServing) {
+				clearPublicURL(dataExport)
+			}
+			meta.SetStatusCondition(&dataExport.Status.Conditions, metav1.Condition{
+				Type:               string(ConditionReady),
+				Status:             metav1.ConditionFalse,
+				Reason:             string(ReasonPublishFailed),
+				Message:            err.Error(),
+				ObservedGeneration: dataExport.Generation,
+			})
+			return fmt.Errorf("failed to check public URL: %w", err)
+		}
+
 		dataExport.Status.PublicURL = publicURL
+		if verification.Verified {
+			setReadyMessage(dataExport, readyMessage)
+		} else {
+			log.FromContext(ctx).Info("Public URL is published without a check", "publicURL", publicURL, "reason", verification.Reason)
+			setReadyMessage(dataExport, readyMessage+". "+verification.Message)
+		}
 
 		return nil
 	}
@@ -769,7 +824,7 @@ func (r *DataexportReconciler) reconcilePublishResources(ctx context.Context, da
 	if _, err := publish.DeletePublicResources(ctx, r.Client, serviceCfg.ServiceName, ingressCfg.IngressName); err != nil {
 		return fmt.Errorf("failed to delete public resources: %w", err)
 	}
-	dataExport.Status.PublicURL = ""
+	clearPublicURL(dataExport)
 
 	return nil
 }
@@ -1345,6 +1400,11 @@ func (r *DataexportReconciler) clearDataExportProviding(ctx context.Context, dat
 	logger := log.FromContext(ctx)
 	logger.Info("Start recovering configuration before DataExport")
 
+	// The Service and the Ingress go first: returning the volume below may fail over and over, and the public
+	// URL must not outlive the server. They are deleted whatever spec.publish says, because it may have been
+	// switched off right before the deletion.
+	publishErr := r.removePublicResources(ctx, []client.Reader{r.Reader}, dataExport.Namespace, dataExport.Name, generatedNames)
+
 	// Remove deployment if exist
 	logger.Info("Deleting export deployment", "deployment", generatedNames.DeployName)
 	exportDeploy := &appsv1.Deployment{}
@@ -1409,25 +1469,11 @@ func (r *DataexportReconciler) clearDataExportProviding(ctx context.Context, dat
 		return fmt.Errorf("unknown export kind: %s", generatedNames.TargetKindShort)
 	}
 
-	// delete service and ingress resource
-	// delete unconditionally: reconcilePublishResources handles the Publish toggle
-	// during normal reconciliation, but if the user disables Publish and deletes
-	// the DataExport in the same reconcile gap, we reach here without the toggle
-	// being processed. DeletePublicResources is idempotent (not-found is not an error).
-	if _, err := publish.DeletePublicResources(
-		ctx,
-		r.Client,
-		types.NamespacedName{
-			Namespace: r.Config.ControllerNamespace,
-			Name:      generatedNames.HeadlessServiceName,
-		},
-		types.NamespacedName{
-			Namespace: r.Config.ControllerNamespace,
-			Name:      generatedNames.IngressResourceName,
-		},
-	); err != nil {
-		return err
+	// Reported only now, so that a failure here does not keep the volume from its user.
+	if publishErr != nil {
+		return fmt.Errorf("failed to delete public resources: %w", publishErr)
 	}
+	clearPublicURL(dataExport)
 
 	// delete CA secret
 	logger.Info("Deleting CA secret for export target", "kind", generatedNames.TargetKindShort)
@@ -1458,7 +1504,7 @@ var ErrPVCValidationFailed = errors.New("PVC validation failed")
 // Validate PV for attach to DataExport pod:
 // - PVC in working state: has status "Bound" and PV has references to PVC
 // - PVC detached from consumering pods: no unfinished pods using the PVC, no volumeAttachment with status "True"
-func (r *DataexportReconciler) validateUserPVCAndGetPV(ctx context.Context, pvc *corev1.PersistentVolumeClaim) (*corev1.PersistentVolume, error) {
+func (r *DataexportReconciler) validateUserPVCAndGetPV(ctx context.Context, pvc *corev1.PersistentVolumeClaim, dataExportName string) (*corev1.PersistentVolume, error) {
 	pvName := pvc.Spec.VolumeName
 	if pvName == "" {
 		return nil, fmt.Errorf("%w: user's PVC %s does not contain VolumeName", ErrPVCValidationFailed, pvc.GetName())
@@ -1467,6 +1513,12 @@ func (r *DataexportReconciler) validateUserPVCAndGetPV(ctx context.Context, pvc 
 	pv := &corev1.PersistentVolume{}
 	if err := r.Client.Get(ctx, client.ObjectKey{Name: pvName}, pv); err != nil {
 		return nil, fmt.Errorf("failed to get PV %s: %w", pvName, err)
+	}
+
+	// Goes before the check of the PVC state: another DataExport that holds the PV makes the PVC Lost, and the
+	// user has to see the reason and not its consequence.
+	if err := validatePVNotOwnedByAnotherDataExport(pv, pvc.Namespace, dataExportName); err != nil {
+		return nil, err
 	}
 
 	// Check condition: PVC has status "Bound" and PV has references to PVC
@@ -1598,7 +1650,7 @@ func setConditionReadyServerReady(dataExport *dev1alpha1.DataExport) {
 		Type:               string(ConditionReady),
 		Status:             metav1.ConditionTrue,
 		Reason:             string(ReasonServerReady),
-		Message:            "Server is ready and export started",
+		Message:            readyMessage,
 		ObservedGeneration: dataExport.Generation,
 	})
 }
@@ -1829,7 +1881,7 @@ func (r *DataexportReconciler) getExportPVCFromUserPVC(ctx context.Context, user
 		return nil, nil, err
 	}
 
-	pv, err := r.validateUserPVCAndGetPV(ctx, userPVC)
+	pv, err := r.validateUserPVCAndGetPV(ctx, userPVC, dataExportName)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to validate user PVC: %w", err)
 	}
@@ -2230,6 +2282,62 @@ func removePVExportMetadata(updatePV *corev1.PersistentVolume) bool {
 	}
 
 	return changed
+}
+
+// removeOrphanPublicResources deletes the Service and the Ingress left behind by a DataExport that no longer
+// exists. The kind of its target is unknown by now, so every kind is checked.
+func (r *DataexportReconciler) removeOrphanPublicResources(ctx context.Context, dataExportNamespace, dataExportName string) error {
+	// Every deleted DataExport comes here, and almost none leaves anything: the cache answers that for free.
+	readers := []client.Reader{r.Client, r.Reader}
+	var errs []error
+	for _, targetKindShort := range []string{dev1alpha1.KindPVCShort, dev1alpha1.KindVirtualDiskShort, dev1alpha1.KindSnapshotShort} {
+		names := NewNamesFromShort(targetKindShort, "", dataExportNamespace, dataExportName)
+		errs = append(errs, r.removePublicResources(ctx, readers, dataExportNamespace, dataExportName, names))
+	}
+	return errors.Join(errs...)
+}
+
+// removePublicResources deletes the Service and the Ingress of a DataExport. An object is deleted only if every
+// reader finds it; the last reader must not be a cache.
+//
+// A DataImport of the same name may use the same generated names, depending on the kind of the targets. Nothing
+// is deleted then while it is published: it deletes the objects itself. The objects are read before that check and deleted only in the state they were
+// read in: a DataImport published meanwhile either makes new objects or changes these, and keeps them in both
+// cases.
+func (r *DataexportReconciler) removePublicResources(ctx context.Context, readers []client.Reader, dataExportNamespace, dataExportName string, names Names) error {
+	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: r.Config.ControllerNamespace, Name: names.HeadlessServiceName}}
+	ingress := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Namespace: r.Config.ControllerNamespace, Name: names.IngressResourceName}}
+	var errs []error
+	for _, obj := range []client.Object{service, ingress} {
+		if err := r.removePublicResource(ctx, readers, obj, dataExportNamespace, dataExportName, names); err != nil {
+			errs = append(errs, fmt.Errorf("failed to delete %T %s: %w", obj, client.ObjectKeyFromObject(obj), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (r *DataexportReconciler) removePublicResource(ctx context.Context, readers []client.Reader, obj client.Object, dataExportNamespace, dataExportName string, names Names) error {
+	key := client.ObjectKeyFromObject(obj)
+	for _, reader := range readers {
+		if err := reader.Get(ctx, key, obj); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+	}
+
+	dataImport := &dev1alpha1.DataImport{}
+	err := r.Reader.Get(ctx, types.NamespacedName{Namespace: dataExportNamespace, Name: dataExportName}, dataImport)
+	if client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("failed to check for a DataImport of the same name: %w", err)
+	}
+	if err == nil && dataImport.Spec.Publish {
+		importNames := NewNames(dev1alpha1.KindPVC, dataImport.Name, dataImport.Namespace, dataImport.Name)
+		if importNames.HeadlessServiceName == names.HeadlessServiceName {
+			return nil
+		}
+	}
+
+	uid, resourceVersion := obj.GetUID(), obj.GetResourceVersion()
+	return client.IgnoreNotFound(r.Client.Delete(ctx, obj, client.Preconditions{UID: &uid, ResourceVersion: &resourceVersion}))
 }
 
 // removeOrphanResources handles cleanup when a DataExport is deleted while the controller

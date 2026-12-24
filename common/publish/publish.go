@@ -18,6 +18,7 @@ package publish
 
 import (
 	"context"
+	"errors"
 
 	networkingv1 "k8s.io/api/networking/v1"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
@@ -59,7 +60,7 @@ func EnsurePublicURL(ctx context.Context, client client.Client, reader client.Re
 // Deletes both the headless service and the ingress resource.
 // Returns:
 // - bool: true if either resource existed and was deleted, false if both resources were not found
-// - error: an error if deletion of any resource fails (stops on first error)
+// - error: an error if deletion of any resource fails; the other one is deleted anyway
 func DeletePublicResources(ctx context.Context, client client.Client, serviceName, ingressName types.NamespacedName) (bool, error) {
 	logger := log.FromContext(ctx)
 	logger.Info("Deleting public resources", "serviceName", serviceName, "ingressName", ingressName)
@@ -68,13 +69,15 @@ func DeletePublicResources(ctx context.Context, client client.Client, serviceNam
 	svcExists, err := DeleteHeadlessService(ctx, client, serviceName)
 	if err != nil {
 		logger.Error(err, "Failed to delete headless service")
-		return false, err
 	}
 
 	// Delete the ingress resource
-	ingressExists, err := DeleteIngressResource(ctx, client, ingressName)
-	if err != nil {
-		logger.Error(err, "Failed to delete ingress resource")
+	ingressExists, ingressErr := DeleteIngressResource(ctx, client, ingressName)
+	if ingressErr != nil {
+		logger.Error(ingressErr, "Failed to delete ingress resource")
+	}
+
+	if err := errors.Join(err, ingressErr); err != nil {
 		return false, err
 	}
 

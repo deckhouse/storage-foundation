@@ -680,6 +680,17 @@ Each object reports its lifecycle in `status.phase` and the details in `status.c
   conditions describe the stages of the import.
 - `Terminating` in either object means that the object is being deleted.
 
+For a DataExport with `publish: true`, before the controller writes `status.publicURL`, it checks that a request to this
+address reaches the data transfer server. If the check is impossible, the controller publishes the address after 30
+seconds, and the message of the `Ready` condition tells why:
+
+- `The controller got no answer from the Ingress controller`: for example, the network does not allow the connection.
+- `The public URL answers, but the controller cannot tell whether it is the server`: for example, a proxy in front of the
+  Ingress controller removes response headers.
+
+Such an address may not work yet, and the controller does not repeat the check while the DataExport stays ready. If the
+address does not answer, wait a little and retry the request.
+
 View the conditions and the events of the namespace:
 
 ```bash
@@ -697,7 +708,7 @@ Reasons of the DataExport `Ready` condition with `status: "False"`:
 | `TargetNotReady` | The snapshot target is not bound to a SnapshotContent of the `state-snapshotter` module yet, or that SnapshotContent has no data yet. | While the snapshot is being processed, wait until the `state-snapshotter` module sets `status.boundSnapshotContentName`. If the module skips the snapshot, it cannot be exported with DataExport. See [VolumeSnapshot fields added by the module](#volumesnapshot-fields-added-by-the-module). |
 | `PVConflict` | The PersistentVolume is already owned by another export, or its annotations are inconsistent. | See [Export is not published because of a PersistentVolume conflict](#export-is-not-published-because-of-a-persistentvolume-conflict). |
 | `DeploymentFailed` | The data transfer server could not be started. | Check the events and the controller logs. |
-| `PublishFailed` | The Service or Ingress for external access could not be created. | If the message names `modules.publicDomainTemplate`, set it in the global ModuleConfig. Otherwise check the events and the controller logs. |
+| `PublishFailed` | The Service or Ingress for external access could not be created, or the Ingress controller answers for the public URL but does not reach the data transfer server yet. The controller retries. | If the message names `modules.publicDomainTemplate`, set it in the global ModuleConfig. Otherwise check the events and the controller logs. |
 | `CleanupFailed` | Temporary objects could not be removed after the transfer. | Check the events and the controller logs. |
 | `Expired` | The idle period set in `spec.ttl` elapsed. | Create a new DataExport. |
 

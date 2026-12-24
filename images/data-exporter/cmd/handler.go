@@ -100,7 +100,15 @@ func NewDataServerHandler(
 		middlewares = append(middlewares, middleware.CheckRequiredHeaders)
 	}
 
-	return middleware.Chain(mux, middlewares...), nil
+	return markResponses(middleware.Chain(mux, middlewares...)), nil
+}
+
+// markResponses makes every response, refusals included, recognizable as one of this server.
+func markResponses(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(common.DataServerHeader, "true")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func NewExporterHandler(fsys fs.OS, path string, mode config.VolumeMode, logger logger.Logger) (http.Handler, error) {

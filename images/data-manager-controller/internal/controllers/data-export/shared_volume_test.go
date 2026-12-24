@@ -230,7 +230,7 @@ func TestReconcile_LostRaceForPV(t *testing.T) {
 	takeOver(t, r, holderExportName)
 	pvcBefore, pvBefore := getSharedVolume(t, r)
 
-	require.ErrorIs(t, reconcileExport(r, waitingExportName), ErrPVConflict)
+	require.NoError(t, reconcileExport(r, waitingExportName))
 
 	pvc, pv := getSharedVolume(t, r)
 	assert.Equal(t, pvcBefore, pvc)
@@ -243,6 +243,28 @@ func TestReconcile_LostRaceForPV(t *testing.T) {
 	ready := meta.FindStatusCondition(de.Status.Conditions, string(common.ConditionReady))
 	require.NotNil(t, ready)
 	assert.Equal(t, string(common.ReasonPVConflict), ready.Reason)
+}
+
+// TestReconcile_PVCHeldByAnotherExport covers a DataExport created after another one took the volume. The user
+// PVC is Lost by then, and the reason must name the other export and not the state of the PVC.
+func TestReconcile_PVCHeldByAnotherExport(t *testing.T) {
+	r := newSharedReconciler(t, sharedExport(holderExportName), sharedExport(waitingExportName), sharedUserPVC(sharedPVName), freeSharedPV())
+	takeOver(t, r, holderExportName)
+	pvc, _ := getSharedVolume(t, r)
+	pvc.Status.Phase = corev1.ClaimLost
+	require.NoError(t, r.Client.Status().Update(context.Background(), pvc))
+
+	key := types.NamespacedName{Namespace: dataExportNamespace, Name: waitingExportName}
+	result, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key})
+
+	require.NoError(t, err)
+	assert.Equal(t, 10*time.Second, result.RequeueAfter, "the volume may become free at any moment")
+	de := &dev1alpha1.DataExport{}
+	require.NoError(t, r.Client.Get(context.Background(), key, de))
+	ready := meta.FindStatusCondition(de.Status.Conditions, string(common.ConditionReady))
+	require.NotNil(t, ready)
+	assert.Equal(t, string(common.ReasonPVConflict), ready.Reason)
+	assert.Contains(t, ready.Message, holderExportName)
 }
 
 // TestDeleteDataExport_ConcurrentTakeover starts the takeover by one DataExport at the moment another one,

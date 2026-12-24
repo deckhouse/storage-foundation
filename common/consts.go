@@ -28,6 +28,10 @@ const (
 	BlockMountPath      = "/mnt/block-storage"
 	FilesystemMountPath = "/mnt/filesystem-storage"
 
+	// DataServerHeader is set by the data server on each of its responses. The controller uses it to tell the
+	// server from everything else that can answer on the public host.
+	DataServerHeader = "X-Data-Server"
+
 	IngressSecretName      = "data-exporter-ingress-secret"
 	OriginIngressNamespace = "d8-user-authn"
 	OriginIngressName      = "kubernetes-api"
