@@ -3,7 +3,7 @@ module github.com/deckhouse/storage-foundation/images/storage-status-agent
 go 1.27.5
 
 require (
-	github.com/deckhouse/sds-common-lib v0.32.2
+	github.com/deckhouse/sds-common-lib v0.32.3
 	github.com/deckhouse/sds-node-configurator/api v0.0.0-20261222232915-47eb7ca461dc
 	github.com/deckhouse/sds-replicated-volume/images/agent v0.0.0-20261222233049-856a0f853c73
 	github.com/deckhouse/storage-foundation/api/status v0.0.0-00010101000000-000000000000
@@ -13,7 +13,7 @@ require (
 	github.com/deckhouse/virtualization/api v1.13.0
 	github.com/go-logr/logr v1.4.4
 	github.com/onsi/ginkgo/v2 v2.40.2
-	github.com/onsi/gomega v1.47.2
+	github.com/onsi/gomega v1.47.4
 	github.com/pilebones/go-udev v0.10.0
 	github.com/prometheus/client_golang v1.25.0
 	go.uber.org/mock v0.6.0

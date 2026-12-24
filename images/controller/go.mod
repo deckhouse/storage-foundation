@@ -3,7 +3,7 @@ module github.com/deckhouse/storage-foundation/images/controller
 go 1.27.5
 
 require (
-	github.com/deckhouse/sds-common-lib v0.32.2
+	github.com/deckhouse/sds-common-lib v0.32.3
 	github.com/deckhouse/state-snapshotter/api v0.0.0-20261222180744-9c1843b697ec
 	github.com/deckhouse/state-snapshotter/pkg/snapshotsdk v0.0.0-20261222074345-e6d0379f7591
 	github.com/deckhouse/storage-foundation/api v0.0.0-00010101000000-000000000000
@@ -14,7 +14,7 @@ require (
 	github.com/go-logr/logr v1.4.4
 	github.com/kubernetes-csi/external-snapshotter/client/v8 v8.7.0
 	github.com/onsi/ginkgo/v2 v2.40.2
-	github.com/onsi/gomega v1.47.2
+	github.com/onsi/gomega v1.47.4
 	github.com/prometheus/client_golang v1.25.0
 	github.com/stretchr/testify v1.12.1
 	k8s.io/api v0.37.4
