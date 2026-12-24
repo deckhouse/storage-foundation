@@ -15,12 +15,14 @@ d8 k get volumesnapshotclasses.snapshot.storage.k8s.io
 
 When a VolumeSnapshot is created from a PVC, the module selects the VolumeSnapshotClass as follows:
 
-- If the StorageClass of the PVC carries the `storage.deckhouse.io/managed-by` label, the module takes the
-  class from the `storage.deckhouse.io/volumesnapshotclass` annotation of that StorageClass. The
-  `volumeSnapshotClassName` field can be omitted. If it is set, it must match the annotation; otherwise the
-  VolumeSnapshot is rejected.
-- For other StorageClasses, the module fills `volumeSnapshotClassName` from the same annotation only when the field is
-  omitted and the annotation exists. Otherwise, specify a class that matches the CSI driver of the PVC.
+- If `volumeSnapshotClassName` is omitted, the module takes the class from the
+  `storage.deckhouse.io/volumesnapshotclass` annotation of the StorageClass of the PVC. The StorageClasses of the
+  Deckhouse storage modules carry this annotation if the driver supports snapshots.
+- If `volumeSnapshotClassName` is set, the module keeps it. You can name any class of the CSI driver of the PVC, for
+  example one with `deletionPolicy: Retain`. If you create such a class, copy the other parameters from the original one:
+  they may contain the pool and the Secret that the driver needs for this volume.
+
+The VolumeSnapshot is rejected if the class does not exist or belongs to another CSI driver.
 
 The PVC must have `storageClassName` set.
 
@@ -719,8 +721,9 @@ The module validates a VolumeSnapshot created from a PVC at admission time. The 
 | Message | Cause | What to do |
 |---|---|---|
 | `PVC StorageClassName is nil` | The source PVC has no `storageClassName`. | Create snapshots only of PVCs that have a StorageClass. |
-| `StorageClass does not have volume snapshot class name annotation` | The StorageClass carries the `storage.deckhouse.io/managed-by` label but has no `storage.deckhouse.io/volumesnapshotclass` annotation. | Contact the administrator: the StorageClass must be annotated with the VolumeSnapshotClass of its driver. |
-| `if VolumeSnapshotClassName is set, it must match the StorageClass annotation` | `volumeSnapshotClassName` differs from the annotation of a StorageClass with the `storage.deckhouse.io/managed-by` label. | Omit the field or set it to the annotated class. |
+| `VolumeSnapshotClass <NAME> does not exist` | There is no class with the name from `volumeSnapshotClassName` or from the `storage.deckhouse.io/volumesnapshotclass` annotation of the StorageClass. | Specify an existing class of the CSI driver of the PVC. If the name comes from the annotation, contact the administrator. |
+| `VolumeSnapshotClass <NAME> belongs to the CSI driver <DRIVER>` | The class belongs to another CSI driver than the volume of the PVC. | Omit the field or specify a class of the CSI driver that serves the PVC. The message names it too. |
+| `there is no VolumeSnapshotClass for the CSI driver <DRIVER>` | The driver does not support snapshots, or its module is disabled. | Contact the administrator. |
 
 ### VolumeSnapshot does not become ready
 

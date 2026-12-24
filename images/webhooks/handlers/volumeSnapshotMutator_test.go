@@ -418,15 +418,11 @@ func TestVolumeSnapshotMatchCondition(t *testing.T) {
 	}
 }
 
-// TestStorageClassManagedByWireLiterals pins the label keys a StorageClass is recognised as a module's by.
-// They are written by other repositories, so a rename here makes every module class look unmanaged and
-// silently drops the mismatch check, which is how the check was lost once already.
-func TestStorageClassManagedByWireLiterals(t *testing.T) {
+// TestSnapshotClassAnnotationWireLiteral pins the annotation storage modules put on their StorageClasses. It is
+// written by other repositories, so a rename here silently stops the class from being filled in.
+func TestSnapshotClassAnnotationWireLiteral(t *testing.T) {
 	t.Parallel()
 
-	if storageClassManagedByLabelName != "storage.deckhouse.io/managed-by" {
-		t.Fatalf("unexpected managed-by key: %s", storageClassManagedByLabelName)
-	}
 	if storageClassVolumeSnapshotAnnotationName != "storage.deckhouse.io/volumesnapshotclass" {
 		t.Fatalf("unexpected volume snapshot class annotation: %s", storageClassVolumeSnapshotAnnotationName)
 	}
@@ -439,39 +435,12 @@ func storageClassWith(labels, annotations map[string]string) *storagev1.StorageC
 	}
 }
 
-func TestStorageClassManagedBy(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		labels map[string]string
-		want   string
-	}{
-		{name: "success: no labels", want: ""},
-		{name: "success: storage.deckhouse.io key", labels: map[string]string{storageClassManagedByLabelName: "sds-replicated-volume"}, want: "sds-replicated-volume"},
-		{name: "success: the storage-foundation.deckhouse.io key is not a manager", labels: map[string]string{"storage-foundation.deckhouse.io/managed-by": "csi-netapp"}, want: ""},
-		{name: "success: an empty value is not a manager", labels: map[string]string{storageClassManagedByLabelName: ""}, want: ""},
-		{name: "success: an unrelated managed-by label is not a manager", labels: map[string]string{"app.kubernetes.io/managed-by": "Helm"}, want: ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			if got := storageClassManagedBy(storageClassWith(tt.labels, nil)); got != tt.want {
-				t.Fatalf("storageClassManagedBy() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-// TestDefaultSnapshotClass pins what a PVC-source VolumeSnapshot leaves the webhook with for each kind of
-// StorageClass: the class it is filled with, the class it keeps, or the refusal.
+// TestDefaultSnapshotClass pins that the annotation only fills an empty request, on a StorageClass of a storage
+// module as well as on any other.
 func TestDefaultSnapshotClass(t *testing.T) {
 	t.Parallel()
 
-	managed := map[string]string{storageClassManagedByLabelName: "sds-local-volume"}
-	foundationKey := map[string]string{"storage-foundation.deckhouse.io/managed-by": "sds-local-volume"}
+	managed := map[string]string{"storage.deckhouse.io/managed-by": "sds-local-volume"}
 	annotated := map[string]string{storageClassVolumeSnapshotAnnotationName: "vsc"}
 
 	tests := []struct {
@@ -480,20 +449,15 @@ func TestDefaultSnapshotClass(t *testing.T) {
 		annotations map[string]string
 		requested   *string
 		want        *string
-		wantErr     bool
 	}{
-		{name: "success: managed class fills an empty request", labels: managed, annotations: annotated, want: ptr("vsc")},
-		{name: "success: managed class accepts the class it names", labels: managed, annotations: annotated, requested: ptr("vsc"), want: ptr("vsc")},
-		{name: "error: managed class refuses another class", labels: managed, annotations: annotated, requested: ptr("other"), wantErr: true},
-		{name: "error: managed class refuses an empty class name", labels: managed, annotations: annotated, requested: ptr(""), wantErr: true},
-		{name: "success: the storage-foundation key does not make a class managed, an empty request is filled", labels: foundationKey, annotations: annotated, want: ptr("vsc")},
-		{name: "success: the storage-foundation key does not make a class managed, another class is kept", labels: foundationKey, annotations: annotated, requested: ptr("other"), want: ptr("other")},
-		{name: "success: managed class without the annotation leaves an empty request", labels: managed},
-		{name: "success: managed class without the annotation keeps the requested class", labels: managed, requested: ptr("other"), want: ptr("other")},
-		{name: "success: unmanaged class fills an empty request", annotations: annotated, want: ptr("vsc")},
-		{name: "success: unmanaged class keeps another requested class", annotations: annotated, requested: ptr("other"), want: ptr("other")},
-		{name: "success: unmanaged class without the annotation leaves an empty request"},
-		{name: "success: an empty managed-by value is not a manager", labels: map[string]string{storageClassManagedByLabelName: ""}, annotations: annotated, requested: ptr("other"), want: ptr("other")},
+		{name: "success: module class fills an empty request", labels: managed, annotations: annotated, want: ptr("vsc")},
+		{name: "success: module class keeps the annotated class", labels: managed, annotations: annotated, requested: ptr("vsc"), want: ptr("vsc")},
+		{name: "success: module class keeps another requested class", labels: managed, annotations: annotated, requested: ptr("other"), want: ptr("other")},
+		{name: "success: module class without the annotation leaves an empty request", labels: managed},
+		{name: "success: module class without the annotation keeps the requested class", labels: managed, requested: ptr("other"), want: ptr("other")},
+		{name: "success: other class fills an empty request", annotations: annotated, want: ptr("vsc")},
+		{name: "success: other class keeps another requested class", annotations: annotated, requested: ptr("other"), want: ptr("other")},
+		{name: "success: other class without the annotation leaves an empty request"},
 	}
 
 	for _, tt := range tests {
@@ -503,16 +467,7 @@ func TestDefaultSnapshotClass(t *testing.T) {
 			snapshot := &snapv1.VolumeSnapshot{}
 			snapshot.Spec.VolumeSnapshotClassName = tt.requested
 
-			err := defaultSnapshotClass(snapshot, storageClassWith(tt.labels, tt.annotations))
-			if tt.wantErr {
-				if err == nil {
-					t.Fatal("expected an error")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("defaultSnapshotClass: %v", err)
-			}
+			defaultSnapshotClass(snapshot, storageClassWith(tt.labels, tt.annotations))
 
 			got := snapshot.Spec.VolumeSnapshotClassName
 			switch {

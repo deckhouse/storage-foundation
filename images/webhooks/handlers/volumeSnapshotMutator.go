@@ -45,10 +45,6 @@ const (
 
 	storageClassVolumeSnapshotAnnotationName = "storage.deckhouse.io/volumesnapshotclass"
 
-	// storageClassManagedByLabelName is the label a storage module puts on every StorageClass it makes from
-	// its own resources; the value names the module or its controller and differs between modules.
-	storageClassManagedByLabelName = "storage.deckhouse.io/managed-by"
-
 	// provenanceLabelName records WHO created a VolumeSnapshot, and provenanceUserInCluster is the value for
 	// one an ordinary client of the cluster API made. Only somebody present at the creation can state that,
 	// which is why it is stated here and never derived later from an object that already exists: a
@@ -187,9 +183,7 @@ func VolumeSnapshotMutate(ctx context.Context, ar *model.AdmissionReview, obj me
 		return &kwhmutating.MutatorResult{}, err
 	}
 
-	if err := defaultSnapshotClass(snapshot, sc); err != nil {
-		return &kwhmutating.MutatorResult{}, err
-	}
+	defaultSnapshotClass(snapshot, sc)
 
 	if err := requireSnapshotClass(ctx, cl, snapshot, sc); err != nil {
 		return &kwhmutating.MutatorResult{}, err
@@ -229,49 +223,17 @@ func sourceStorageClass(ctx context.Context, cl client.Reader, snapshot *snapv1.
 	return sc, nil
 }
 
-// storageClassManagedBy returns the module that manages the StorageClass, or "" for a class no module does.
-func storageClassManagedBy(sc *storagev1.StorageClass) string {
-	return sc.Labels[storageClassManagedByLabelName]
-}
-
-// defaultSnapshotClass fills an empty spec.volumeSnapshotClassName from the StorageClass annotation and, on
-// a class a storage module manages, refuses a request naming another VolumeSnapshotClass. The module made
-// the StorageClass and its snapshot class as a pair, so a snapshot taken with a different one is not what
-// the user asked for; rewriting the request would hide that, which is why it is refused instead. On a class
-// no module manages the annotation is only a default, and a class the user named is left alone.
-//
-// A class without the annotation leaves the request as it came, managed or not. Not every module class
-// carries one — a driver that takes no snapshots has no class to name — and refusing here would also
-// refuse a request that names its class explicitly, the one way left to snapshot such a volume. The
-// snapshot controller then reports what is wrong with the request on the snapshot itself.
-func defaultSnapshotClass(snapshot *snapv1.VolumeSnapshot, sc *storagev1.StorageClass) error {
-	log := Log().Named("volume-snapshot-mutator")
-
-	managedBy := storageClassManagedBy(sc)
+// defaultSnapshotClass fills an empty spec.volumeSnapshotClassName from the StorageClass annotation. The
+// annotation is only a default: a class the user named is kept, and requireSnapshotClass checks its driver.
+func defaultSnapshotClass(snapshot *snapv1.VolumeSnapshot, sc *storagev1.StorageClass) {
 	annotated, ok := sc.Annotations[storageClassVolumeSnapshotAnnotationName]
-	if !ok {
-		log.Info("VolumeSnapshotMutate: StorageClass has no volume snapshot class name annotation, leaving the class as requested",
-			"storageClass", sc.Name, "managedBy", managedBy)
-		return nil
+	if !ok || snapshot.Spec.VolumeSnapshotClassName != nil {
+		return
 	}
 
-	requested := snapshot.Spec.VolumeSnapshotClassName
-	if requested == nil {
-		log.Info("VolumeSnapshotMutate: StorageClass has volume snapshot class name annotation, set it in VolumeSnapshot",
-			"storageClass", sc.Name, "name", annotated)
-		snapshot.Spec.VolumeSnapshotClassName = &annotated
-		return nil
-	}
-
-	if managedBy == "" || *requested == annotated {
-		return nil
-	}
-
-	log.Error("VolumeSnapshotMutate: if VolumeSnapshotClassName is set, it must match the StorageClass annotation",
-		"storageClass", sc.Name, "managedBy", managedBy,
-		"snapshotVolumeSnapshotClassName", *requested, "storageClassAnnotation", annotated)
-	return fmt.Errorf("VolumeSnapshotMutate: StorageClass %s is managed by %s and takes snapshots with VolumeSnapshotClass %s, "+
-		"so the VolumeSnapshot must not request %s", sc.Name, managedBy, annotated, *requested)
+	Log().Named("volume-snapshot-mutator").Info("VolumeSnapshotMutate: StorageClass has volume snapshot class name annotation, set it in VolumeSnapshot",
+		"storageClass", sc.Name, "name", annotated)
+	snapshot.Spec.VolumeSnapshotClassName = &annotated
 }
 
 func sourceDriver(ctx context.Context, cl client.Reader, snapshot *snapv1.VolumeSnapshot, sc *storagev1.StorageClass) (string, bool, error) {
