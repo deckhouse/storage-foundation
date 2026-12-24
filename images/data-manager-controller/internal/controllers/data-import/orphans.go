@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	dev1alpha1 "github.com/deckhouse/storage-foundation/api/v1alpha1"
+	"github.com/deckhouse/storage-foundation/common"
 )
 
 // releaseOrphanedResources cleans up after a DataImport that is gone without its deletion branch having run.
@@ -62,7 +63,8 @@ func (r *DataImportReconciler) releaseOrphanedResources(ctx context.Context, key
 			continue
 		}
 		logger.Info("Deleting the importer Deployment of a DataImport that is gone", "deployment", deploy.Name)
-		if err := r.Client.Delete(ctx, deploy); err != nil && !kubeerrors.IsNotFound(err) {
+		// The list comes from a cache: by now the name may belong to a DataExport.
+		if _, err := common.DeleteDeployment(ctx, r.Client, r.Reader, deploy.Namespace, deploy.Name, dev1alpha1.LabelDataImportValue); err != nil {
 			return fmt.Errorf("delete orphaned importer Deployment %s: %w", deploy.Name, err)
 		}
 	}

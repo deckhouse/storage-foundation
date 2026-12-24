@@ -82,7 +82,7 @@ func (r *PodReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 				return ctrl.Result{}, fmt.Errorf("failed to get DataManager resource from cache: %w", err)
 			}
 
-			url := fmt.Sprintf("https://%s:%d/", pod.Status.PodIP, common.FileServerPort)
+			url := common.ServerURL(pod.Status.PodIP)
 			status := dataManager.GetStatus()
 			if status.URL != url {
 				status.URL = url

@@ -192,36 +192,6 @@ func GetIngress(ctx context.Context, cl client.Client, name types.NamespacedName
 	return ing, nil
 }
 
-// Deletes Ingress resource if exists
-// Returns:
-// - bool: true if Ingress resource was deleted, false if it was not found
-// - error: error if failed to delete Ingress resource
-func DeleteIngressResource(ctx context.Context, cl client.Client, name types.NamespacedName) (bool, error) {
-	logger := log.FromContext(ctx).WithValues("ingressNamespace", name.Namespace, "ingressName", name.Name)
-
-	logger.Info("Deleting Ingress resource")
-
-	ing := &networkingv1.Ingress{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: name.Namespace,
-			Name:      name.Name,
-		},
-	}
-
-	err := cl.Delete(ctx, ing)
-	if err != nil {
-		if kubeerrors.IsNotFound(err) {
-			logger.Info("Ingress resource not found")
-			return false, nil
-		}
-
-		logger.Error(err, "Failed to delete Ingress resource")
-		return false, err
-	}
-	logger.Info("Ingress resource deleted")
-	return true, nil
-}
-
 func makeIngress(cfg IngressCfg, host, path string, pathType *networkingv1.PathType, ingressClassName string, consoleHost string) *networkingv1.Ingress {
 	annotations := map[string]string{
 		AnnotationBackendProtocol: "HTTPS",

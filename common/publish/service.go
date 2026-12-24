@@ -33,7 +33,7 @@ import (
 
 type HeadlessServiceCfg struct {
 	ServiceName           types.NamespacedName // Headless service name
-	DeploymentName        string               // Deployment name to match in selector
+	PodLabel              string               // Value of LabelStorageManagerDeploymentNameKey to match in selector
 	LabelApplicationValue string               // DataImport or DataExport label value
 }
 
@@ -76,37 +76,6 @@ func GetHeadlessService(ctx context.Context, cl client.Client, name types.Namesp
 	return svc, nil
 }
 
-// Deletes a headless Service by name
-// Returns:
-// - bool: true if headless service was deleted, false if it was not found
-// - error: error if failed to delete headless service
-func DeleteHeadlessService(ctx context.Context, cl client.Client, name types.NamespacedName) (bool, error) {
-	logger := log.FromContext(ctx).WithValues("serviceNamespace", name.Namespace, "serviceName", name.Name)
-
-	logger.Info("Deleting headless service")
-
-	svc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: name.Namespace,
-			Name:      name.Name,
-		},
-	}
-
-	err := cl.Delete(ctx, svc)
-	if err != nil {
-		if kubeerrors.IsNotFound(err) {
-			logger.Info("Headless service not found")
-			return false, nil
-		}
-
-		logger.Error(err, "Failed to delete headless service")
-		return false, err
-	}
-
-	logger.Info("Headless service deleted")
-	return true, nil
-}
-
 func makeHeadlessService(cfg HeadlessServiceCfg) *corev1.Service {
 	return &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
@@ -121,7 +90,7 @@ func makeHeadlessService(cfg HeadlessServiceCfg) *corev1.Service {
 			ClusterIPs: []string{string(corev1.ClusterIPNone)}, // Make it a headless service
 			Selector: map[string]string{
 				dev1alpha1.LabelApplicationKey:                  cfg.LabelApplicationValue,
-				dev1alpha1.LabelStorageManagerDeploymentNameKey: cfg.DeploymentName,
+				dev1alpha1.LabelStorageManagerDeploymentNameKey: cfg.PodLabel,
 			},
 			Ports: []corev1.ServicePort{
 				{

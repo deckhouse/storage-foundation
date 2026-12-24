@@ -32,6 +32,7 @@ type Names struct {
 	TargetKindShort      string
 	HashSuffix           string
 	DeployName           string
+	PodLabel             string // Value of LabelStorageManagerDeploymentNameKey on the server pods
 	CASecretName         string
 	HeadlessServiceName  string
 	IngressResourceName  string
@@ -61,12 +62,32 @@ func NewNamesFromShort(targetKindShort, targetName, namespace, name string) Name
 		TargetKindShort:      targetKindShort,
 		HashSuffix:           hashSuffix,
 		DeployName:           fmt.Sprintf("deploy-for-%s-%s", targetKindShort, hashSuffix),
+		PodLabel:             fmt.Sprintf("deploy-for-%s-%s", targetKindShort, hashSuffix),
 		CASecretName:         fmt.Sprintf("ca-secret-for-%s-%s", targetKindShort, hashSuffix),
 		HeadlessServiceName:  fmt.Sprintf("service-for-%s-%s", targetKindShort, hashSuffix),
 		IngressResourceName:  fmt.Sprintf("ingress-for-%s-%s", targetKindShort, hashSuffix),
 		ExportPVCName:        fmt.Sprintf("pvc-for-%s-%s", targetKindShort, hashSuffix),
 		ImportScratchPVCName: fmt.Sprintf("import-pvc-for-%s-%s", targetKindShort, hashSuffix),
 	}
+}
+
+// NewImportNames builds the names of a DataImport.
+//
+// The scratch PVC and the pod label keep the values of LegacyImportNames: a controller of an older version, after
+// a rollback, then finds the volume that holds the uploaded data, and does not capture it while our server pod
+// still writes to it.
+func NewImportNames(namespace, name string) Names {
+	legacy := LegacyImportNames(namespace, name)
+	names := NewNamesFromShort(dev1alpha1.KindImportShort, name, namespace, name)
+	names.ImportScratchPVCName = legacy.ImportScratchPVCName
+	names.PodLabel = legacy.PodLabel
+	return names
+}
+
+// LegacyImportNames builds the names of a DataImport started by an older version. A DataExport of a
+// PersistentVolumeClaim with the same namespace and name has the same ones.
+func LegacyImportNames(namespace, name string) Names {
+	return NewNames(dev1alpha1.KindPVC, name, namespace, name)
 }
 
 func getShortKind(kind string) string {

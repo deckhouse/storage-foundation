@@ -39,7 +39,7 @@ func TestEnsurePublicURLWithoutPublicDomainCreatesNothing(t *testing.T) {
 	svc := types.NamespacedName{Namespace: "d8", Name: "headless"}
 
 	_, err := EnsurePublicURL(context.Background(), c, c,
-		HeadlessServiceCfg{ServiceName: svc, DeploymentName: "server", LabelApplicationValue: "test"},
+		HeadlessServiceCfg{ServiceName: svc, PodLabel: "server", LabelApplicationValue: "test"},
 		IngressCfg{})
 
 	require.ErrorIs(t, err, ErrPublicDomainNotConfigured)

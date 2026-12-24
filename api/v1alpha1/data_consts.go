@@ -30,6 +30,16 @@ const (
 	LabelStorageManagerDeploymentNameKey = "storage-foundation.deckhouse.io/storage-manager-deployment-name"
 	StorageManagerFinalizerName          = "storage-foundation.deckhouse.io/storage-manager-controller"
 
+	// AnnotationGeneratedNamesKey on a DataImport records which generated names its server objects have. The
+	// controller sets it to GeneratedNamesImport before it creates the first object. A DataImport without it has
+	// objects of a version that gave it the names of a DataExport of a PersistentVolumeClaim.
+	AnnotationGeneratedNamesKey = "storage-foundation.deckhouse.io/generated-names"
+	GeneratedNamesImport        = "import"
+
+	// AnnotationReplacedServerCAKey on a DataImport holds the hash of status.ca of an upload server that is gone. It
+	// stays until the server started instead has published its own address and CA in the status.
+	AnnotationReplacedServerCAKey = "storage-foundation.deckhouse.io/replaced-server-ca"
+
 	AuthTypeBearer = "Bearer"
 	AuthTypeBasic  = "Basic"
 	AuthTypeCert   = "Cert"
@@ -85,6 +95,9 @@ const (
 	// so they share one short for deterministic resource naming / orphan recovery. The live PVC/VirtualDisk
 	// direct-export paths keep their own shorts (pvc/vd).
 	KindSnapshotShort = "snap"
+	// KindImportShort takes the place of the target kind in the generated names and in the URL path of a
+	// DataImport.
+	KindImportShort = "import"
 
 	VirtualDiskCRDName         = "virtualdisks.virtualization.deckhouse.io"
 	VirtualDiskSnapshotCRDName = "virtualdisksnapshots.virtualization.deckhouse.io"

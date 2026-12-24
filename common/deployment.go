@@ -18,6 +18,7 @@ package common
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -48,6 +49,7 @@ type DeploymentCfg struct {
 	DeploymentName        types.NamespacedName
 	ResourceName          types.NamespacedName // DataImport or DataExport resource name
 	LabelApplicationValue string               // DataImport or DataExport label value
+	PodLabel              string               // Value of LabelStorageManagerDeploymentNameKey on the pods
 }
 
 // const ContainerVolumeName = "pvc"
@@ -81,28 +83,34 @@ func EnsureDeployment(ctx context.Context, client client.Client, cfg DeploymentC
 	return handleExistingDeployment(ctx, client, oldDeploy, newDeploy)
 }
 
-// DeleteDeployment deletes a Deployment by namespace and name
+// DeleteDeployment deletes a Deployment by namespace and name, unless it belongs to a transfer of the other kind:
+// app is the app label of the transfer that deletes it. The reader must not be a cache, which may not hold a new
+// Deployment yet.
 // Returns:
-// - bool: true if Deployment was deleted, false if it was not found
+// - bool: true if Deployment was deleted, false if there is nothing to delete
 // - error: error if failed to delete Deployment
-func DeleteDeployment(ctx context.Context, client client.Client, namespace, name string) (bool, error) {
+func DeleteDeployment(ctx context.Context, c client.Client, reader client.Reader, namespace, name, app string) (bool, error) {
 	logger := log.FromContext(ctx).WithValues("deploymentName", name)
-	logger.Info("Deleting Deployment")
 
-	deploy := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      name,
-		},
-	}
-
-	err := client.Delete(ctx, deploy)
-	if err != nil {
+	deploy := &appsv1.Deployment{}
+	if err := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, deploy); err != nil {
 		if kubeerrors.IsNotFound(err) {
 			logger.Info("Deployment not found")
 			return false, nil
 		}
+		return false, fmt.Errorf("failed to get Deployment %s/%s: %w", namespace, name, err)
+	}
+	if isForeign(deploy, app) {
+		logger.Info("Keeping the Deployment of the transfer of the other kind")
+		return false, nil
+	}
 
+	uid := deploy.GetUID()
+	if err := c.Delete(ctx, deploy, client.Preconditions{UID: &uid}); err != nil {
+		if kubeerrors.IsNotFound(err) {
+			logger.Info("Deployment not found")
+			return false, nil
+		}
 		logger.Error(err, "Failed to delete Deployment")
 		return false, err
 	}
@@ -151,14 +159,14 @@ func makeDeployment(cfg DeploymentCfg) *appsv1.Deployment {
 			Selector: &metav1.LabelSelector{
 				MatchLabels: map[string]string{
 					dev1alpha1.LabelApplicationKey:                  cfg.LabelApplicationValue,
-					dev1alpha1.LabelStorageManagerDeploymentNameKey: cfg.DeploymentName.Name,
+					dev1alpha1.LabelStorageManagerDeploymentNameKey: cfg.PodLabel,
 				},
 			},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels: map[string]string{
 						dev1alpha1.LabelApplicationKey:                  cfg.LabelApplicationValue, // To watch resource by controller
-						dev1alpha1.LabelStorageManagerDeploymentNameKey: cfg.DeploymentName.Name,
+						dev1alpha1.LabelStorageManagerDeploymentNameKey: cfg.PodLabel,
 						SecurityPolicyExceptionLabelKey:                 ServerSecurityPolicyException,
 					},
 					Annotations: map[string]string{

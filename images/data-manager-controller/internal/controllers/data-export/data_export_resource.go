@@ -28,7 +28,6 @@ import (
 	virtv1alpha2 "github.com/deckhouse/virtualization/api/core/v1alpha2"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	networkingv1 "k8s.io/api/networking/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
@@ -820,8 +819,7 @@ func (r *DataexportReconciler) reconcilePublishResources(ctx context.Context, da
 	}
 
 	// Publish disabled: remove Service and Ingress.
-	// DeletePublicResources is idempotent - not-found is not an error.
-	if _, err := publish.DeletePublicResources(ctx, r.Client, serviceCfg.ServiceName, ingressCfg.IngressName); err != nil {
+	if err := r.removePublicResources(ctx, []client.Reader{r.Client, r.Reader}, dataExport.Namespace, dataExport.Name, generatedNames); err != nil {
 		return fmt.Errorf("failed to delete public resources: %w", err)
 	}
 	clearPublicURL(dataExport)
@@ -890,7 +888,7 @@ const (
 func (r *DataexportReconciler) makePublishConfigs(dataExport *dev1alpha1.DataExport, generatedNames Names) (publish.HeadlessServiceCfg, publish.IngressCfg) {
 	serviceCfg := publish.HeadlessServiceCfg{
 		ServiceName:           types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: generatedNames.HeadlessServiceName},
-		DeploymentName:        generatedNames.DeployName,
+		PodLabel:              generatedNames.PodLabel,
 		LabelApplicationValue: dev1alpha1.LabelDataExportValue,
 	}
 	ingressCfg := publish.IngressCfg{
@@ -1407,23 +1405,14 @@ func (r *DataexportReconciler) clearDataExportProviding(ctx context.Context, dat
 
 	// Remove deployment if exist
 	logger.Info("Deleting export deployment", "deployment", generatedNames.DeployName)
-	exportDeploy := &appsv1.Deployment{}
-	err := r.Client.Get(ctx, types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: generatedNames.DeployName}, exportDeploy)
-	if !kubeerrors.IsNotFound(err) { // if not found - do nothing
-		if err != nil {
-			return fmt.Errorf("failed to get export deployment from cache: %w", err)
-		}
-		err = r.Client.Delete(ctx, exportDeploy)
-		if err != nil {
-			return fmt.Errorf("error deletion export deployment: %w", err)
-		}
-		logger.Info("Export deployment deleted", "deployment", generatedNames.DeployName)
+	if _, err := DeleteDeployment(ctx, r.Client, r.Reader, r.Config.ControllerNamespace, generatedNames.DeployName, dev1alpha1.LabelDataExportValue); err != nil {
+		return fmt.Errorf("error deletion export deployment: %w", err)
 	}
 
 	// Delete exportPVC
 	logger.Info("Deleting export PVC", "exportPVC", generatedNames.ExportPVCName)
 	exportPVC := &corev1.PersistentVolumeClaim{}
-	err = r.Client.Get(ctx, types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: generatedNames.ExportPVCName}, exportPVC)
+	err := r.Client.Get(ctx, types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: generatedNames.ExportPVCName}, exportPVC)
 	if err != nil {
 		if kubeerrors.IsNotFound(err) {
 			logger.Info("Export PVC not found, nothing to delete. Continuing...", "exportPVC", generatedNames.ExportPVCName)
@@ -1477,17 +1466,12 @@ func (r *DataexportReconciler) clearDataExportProviding(ctx context.Context, dat
 
 	// delete CA secret
 	logger.Info("Deleting CA secret for export target", "kind", generatedNames.TargetKindShort)
-	dataExporterCASecret := &corev1.Secret{}
-	err = r.Client.Get(ctx, types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: generatedNames.CASecretName}, dataExporterCASecret)
-	if !kubeerrors.IsNotFound(err) { // if not found - do nothing
-		if err != nil {
-			return fmt.Errorf("failed to get CA secret from cache: %w", err)
-		}
-		err = r.Client.Delete(ctx, dataExporterCASecret)
-		if err != nil {
-			return fmt.Errorf("error deletion CA secret: %w", err)
-		}
-		logger.Info("CA secret deleted", "secret", generatedNames.CASecretName)
+	secretName := types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: generatedNames.CASecretName}
+	if _, err := DeleteCASecret(ctx, r.Client, r.Reader, secretName, dataExport.Status.CA, func(ctx context.Context) (bool, error) {
+		dataImport, err := r.dataImportSharingNames(ctx, dataExport.Namespace, dataExport.Name, generatedNames)
+		return dataImport != nil, err
+	}); err != nil {
+		return fmt.Errorf("error deletion data exporter CA secret: %w", err)
 	}
 
 	// Delete DataExoport finalizer
@@ -2297,47 +2281,27 @@ func (r *DataexportReconciler) removeOrphanPublicResources(ctx context.Context, 
 	return errors.Join(errs...)
 }
 
-// removePublicResources deletes the Service and the Ingress of a DataExport. An object is deleted only if every
-// reader finds it; the last reader must not be a cache.
-//
-// A DataImport of the same name may use the same generated names, depending on the kind of the targets. Nothing
-// is deleted then while it is published: it deletes the objects itself. The objects are read before that check and deleted only in the state they were
-// read in: a DataImport published meanwhile either makes new objects or changes these, and keeps them in both
-// cases.
+// removePublicResources deletes the Service and the Ingress of a DataExport. Those of a DataImport of the same
+// name are kept.
 func (r *DataexportReconciler) removePublicResources(ctx context.Context, readers []client.Reader, dataExportNamespace, dataExportName string, names Names) error {
-	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: r.Config.ControllerNamespace, Name: names.HeadlessServiceName}}
-	ingress := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Namespace: r.Config.ControllerNamespace, Name: names.IngressResourceName}}
-	var errs []error
-	for _, obj := range []client.Object{service, ingress} {
-		if err := r.removePublicResource(ctx, readers, obj, dataExportNamespace, dataExportName, names); err != nil {
-			errs = append(errs, fmt.Errorf("failed to delete %T %s: %w", obj, client.ObjectKeyFromObject(obj), err))
-		}
-	}
-	return errors.Join(errs...)
+	_, err := DeletePublicResources(ctx, r.Client, readers, SharedPublicResources{
+		Service: types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: names.HeadlessServiceName},
+		Ingress: types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: names.IngressResourceName},
+		App:     dev1alpha1.LabelDataExportValue,
+		OtherPublished: func(ctx context.Context) (bool, error) {
+			dataImport, err := r.dataImportSharingNames(ctx, dataExportNamespace, dataExportName, names)
+			return dataImport != nil && dataImport.Spec.Publish, err
+		},
+	})
+	return err
 }
 
-func (r *DataexportReconciler) removePublicResource(ctx context.Context, readers []client.Reader, obj client.Object, dataExportNamespace, dataExportName string, names Names) error {
-	key := client.ObjectKeyFromObject(obj)
-	for _, reader := range readers {
-		if err := reader.Get(ctx, key, obj); err != nil {
-			return client.IgnoreNotFound(err)
-		}
+// dataImportSharingNames returns the DataImport that has the same generated names, or nil.
+func (r *DataexportReconciler) dataImportSharingNames(ctx context.Context, namespace, name string, names Names) (*dev1alpha1.DataImport, error) {
+	if LegacyImportNames(namespace, name).DeployName != names.DeployName {
+		return nil, nil
 	}
-
-	dataImport := &dev1alpha1.DataImport{}
-	err := r.Reader.Get(ctx, types.NamespacedName{Namespace: dataExportNamespace, Name: dataExportName}, dataImport)
-	if client.IgnoreNotFound(err) != nil {
-		return fmt.Errorf("failed to check for a DataImport of the same name: %w", err)
-	}
-	if err == nil && dataImport.Spec.Publish {
-		importNames := NewNames(dev1alpha1.KindPVC, dataImport.Name, dataImport.Namespace, dataImport.Name)
-		if importNames.HeadlessServiceName == names.HeadlessServiceName {
-			return nil
-		}
-	}
-
-	uid, resourceVersion := obj.GetUID(), obj.GetResourceVersion()
-	return client.IgnoreNotFound(r.Client.Delete(ctx, obj, client.Preconditions{UID: &uid, ResourceVersion: &resourceVersion}))
+	return LegacyDataImport(ctx, r.Reader, types.NamespacedName{Namespace: namespace, Name: name})
 }
 
 // removeOrphanResources handles cleanup when a DataExport is deleted while the controller
@@ -2437,20 +2401,23 @@ func (r *DataexportReconciler) recoverOrphanedUserPVC(ctx context.Context, pv *c
 func (r *DataexportReconciler) deleteOrphanedDeployment(ctx context.Context, targetKindShort, hashSuffix string) error {
 	deployName := DeployNameForHash(targetKindShort, hashSuffix)
 	deploy := &appsv1.Deployment{}
-
-	if err := r.Client.Get(ctx, types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: deployName}, deploy); err != nil {
+	if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: deployName}, deploy); err != nil {
 		if kubeerrors.IsNotFound(err) {
 			return nil
 		}
 		return fmt.Errorf("failed to get deployment: %w", err)
 	}
 
-	label, exists := deploy.Labels[dev1alpha1.LabelApplicationKey]
-	if !exists || label != dev1alpha1.LabelDataExportValue {
+	switch deploy.Labels[dev1alpha1.LabelApplicationKey] {
+	case dev1alpha1.LabelDataExportValue:
+	case dev1alpha1.LabelDataImportValue:
+		// It belongs to a DataImport of the same name and must not keep the volume from its user.
+		return nil
+	default:
 		return fmt.Errorf("deployment %s/%s is not managed by data-exporter: missing or invalid app label", r.Config.ControllerNamespace, deployName)
 	}
 
-	if _, err := DeleteDeployment(ctx, r.Client, r.Config.ControllerNamespace, deployName); err != nil {
+	if _, err := DeleteDeployment(ctx, r.Client, r.Reader, r.Config.ControllerNamespace, deployName, dev1alpha1.LabelDataExportValue); err != nil {
 		return fmt.Errorf("failed to delete orphaned deployment %s/%s: %w", r.Config.ControllerNamespace, deployName, err)
 	}
 

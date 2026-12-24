@@ -553,7 +553,8 @@ func TestReconcile_PopulateData_TransientErrorsPreserveReadyReason(t *testing.T)
 			seedReadyReason:    common.ReasonPending,
 			buildFixture: func(names common.Names) ([]client.Object, interceptor.Funcs) {
 				scratchPVC := boundInternalScratchPVC(names.ImportScratchPVCName, flowControllerNamespace)
-				objs := []client.Object{wffcStorageClass("wffc"), wffcVolumeSnapshotClass(), exporterImageConfigMap(flowControllerNamespace), scratchPVC}
+				deploy := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: flowControllerNamespace, Name: names.DeployName}}
+				objs := []client.Object{wffcStorageClass("wffc"), wffcVolumeSnapshotClass(), exporterImageConfigMap(flowControllerNamespace), scratchPVC, deploy}
 				injectedErr := errors.New("injected deployment delete failure")
 				return objs, interceptor.Funcs{
 					Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {

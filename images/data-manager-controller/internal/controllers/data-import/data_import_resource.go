@@ -103,6 +103,10 @@ func (r *DataImportReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
+	if dataImport, err = r.recordNames(ctx, dataImport); err != nil || dataImport == nil {
+		return ctrl.Result{}, err
+	}
+
 	// Copy the original state before any mutations.
 	// The reconcile body mutates dataImport in-memory throughout the entire cycle
 	// (conditions, finalizers, status fields, etc.) without persisting intermediate states.
@@ -138,10 +142,13 @@ func (r *DataImportReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// TODO: do we need to validate DataImport?
 
 	// Server-side resource names (upload deployment, service, ingress) are always keyed on the DataImport
-	// identity with the PVC short kind, independent of the import mode and of the actual PVC name
+	// identity, independent of the import mode and of the actual PVC name
 	// (PopulateData names the scratch PVC after the DataImport; CreatePVC names its target PVC from
 	// pvcTemplate).
-	r.names = common.NewNames(dev1alpha1.KindPVC, dataImport.Name, dataImport.Namespace, dataImport.Name)
+	r.names = common.LegacyImportNames(dataImport.Namespace, dataImport.Name)
+	if common.HasImportNames(dataImport) {
+		r.names = common.NewImportNames(dataImport.Namespace, dataImport.Name)
+	}
 	r.dataImport = dataImport
 
 	// Migrate legacy objects onto the current condition catalog before any status write: pre-existing
@@ -271,6 +278,21 @@ func (r *DataImportReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		})
 	}
 
+	if !meta.IsStatusConditionTrue(r.dataImport.Status.Conditions, string(common.ConditionUploadFinished)) {
+		wait, err := r.prepareServer(ctx)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if wait {
+			r.setRestarting()
+			return ctrl.Result{RequeueAfter: dataImportRequeueInterval}, nil
+		}
+		if _, replaced := r.dataImport.Annotations[dev1alpha1.AnnotationReplacedServerCAKey]; replaced {
+			// Before anything below can fail and leave Ready=True of the server that is gone.
+			r.setRestarting()
+		}
+	}
+
 	result, err = r.ensureTarget(ctx)
 	if err != nil {
 		return result, err
@@ -279,10 +301,19 @@ func (r *DataImportReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if r.dataImport.Spec.Publish {
 		err = r.ensurePublish(ctx)
 	} else {
-		_, err = r.deletePublish(ctx)
+		_, err = r.deletePublish(ctx, r.Client, r.Reader)
 	}
 	if err != nil {
 		return result, err
+	}
+
+	restarting, err := r.isRestarting(ctx)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if restarting && !meta.IsStatusConditionTrue(r.dataImport.Status.Conditions, string(common.ConditionUploadFinished)) {
+		r.setRestarting()
+		return ctrl.Result{RequeueAfter: dataImportRequeueInterval}, nil
 	}
 
 	// updateReadiness must run even while ensureTarget requeues: in CreatePVC the scratch PVC stays Pending
@@ -972,17 +1003,14 @@ func (r *DataImportReconciler) teardownImportInfra(ctx context.Context) (allGone
 		return false, err
 	}
 
-	isPublishExists, err := r.deletePublish(ctx)
+	isPublishExists, err := r.deletePublish(ctx, r.Reader)
 	if err != nil {
 		return false, err
 	}
 
-	secretExists, err := deleteCASecret(ctx, r.Client, types.NamespacedName{
-		Namespace: r.Config.ControllerNamespace,
-		Name:      r.names.CASecretName,
-	})
+	secretExists, err := r.deleteCASecrets(ctx)
 	if err != nil {
-		return false, fmt.Errorf("delete CA secret: %w", err)
+		return false, err
 	}
 
 	// Never delete a PVC while an importer pod may still hold the mount — the same consistency invariant
@@ -1004,17 +1032,21 @@ func (r *DataImportReconciler) teardownImportInfra(ctx context.Context) (allGone
 	return !isPublishExists && !secretExists, nil
 }
 
-// deleteCASecret deletes the importer's CA secret and reports whether it existed. Mirrors
-// common.DeleteDeployment's shape. NotFound is success.
-func deleteCASecret(ctx context.Context, c client.Client, key types.NamespacedName) (bool, error) {
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}}
-	if err := c.Delete(ctx, secret); err != nil {
-		if kubeerrors.IsNotFound(err) {
-			return false, nil
+// deleteCASecrets deletes the CA secret of the import and reports whether it existed. NotFound is success.
+func (r *DataImportReconciler) deleteCASecrets(ctx context.Context) (bool, error) {
+	existed := false
+	for _, names := range r.allNames() {
+		key := types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: names.CASecretName}
+		deleted, err := common.DeleteCASecret(ctx, r.Client, r.Reader, key, r.dataImport.Status.CA, func(ctx context.Context) (bool, error) {
+			dataExport, err := r.dataExportSharingNames(ctx, names)
+			return dataExport != nil, err
+		})
+		if err != nil {
+			return false, fmt.Errorf("delete CA secret: %w", err)
 		}
-		return false, err
+		existed = existed || deleted
 	}
-	return true, nil
+	return existed, nil
 }
 
 // deleteVolumeCaptureRequest removes this import's VCR explicitly rather than relying on the ownerRef
@@ -1153,7 +1185,7 @@ func (r *DataImportReconciler) ensurePublish(ctx context.Context) error {
 		r.Reader,
 		publish.HeadlessServiceCfg{
 			ServiceName:           types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: r.names.HeadlessServiceName},
-			DeploymentName:        r.names.DeployName,
+			PodLabel:              r.names.PodLabel,
 			LabelApplicationValue: dev1alpha1.LabelDataImportValue,
 		},
 		r.makeIngressCfg())
@@ -1166,20 +1198,29 @@ func (r *DataImportReconciler) ensurePublish(ctx context.Context) error {
 	return nil
 }
 
-func (r *DataImportReconciler) deletePublish(ctx context.Context) (bool, error) {
-	deleted, err := publish.DeletePublicResources(
-		ctx,
-		r.Client,
-		types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: r.names.HeadlessServiceName},
-		types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: r.names.IngressResourceName},
-	)
-	if err != nil {
-		return deleted, err
+// deletePublish deletes the Service and the Ingress of the import. See common.DeletePublicResources for the
+// readers.
+func (r *DataImportReconciler) deletePublish(ctx context.Context, readers ...client.Reader) (bool, error) {
+	deleted := false
+	for _, names := range r.allNames() {
+		existed, err := common.DeletePublicResources(ctx, r.Client, readers, common.SharedPublicResources{
+			Service: types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: names.HeadlessServiceName},
+			Ingress: types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: names.IngressResourceName},
+			App:     dev1alpha1.LabelDataImportValue,
+			OtherPublished: func(ctx context.Context) (bool, error) {
+				dataExport, err := r.dataExportSharingNames(ctx, names)
+				return dataExport != nil && dataExport.Spec.Publish, err
+			},
+		})
+		deleted = deleted || existed
+		if err != nil {
+			return deleted, err
+		}
 	}
 
 	r.dataImport.Status.PublicURL = ""
 
-	return deleted, err
+	return deleted, nil
 }
 
 // updateDataImport persists the accumulated in-memory mutations (spec/metadata, status) at the end of

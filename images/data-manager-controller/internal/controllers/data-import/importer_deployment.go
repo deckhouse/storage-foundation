@@ -87,14 +87,17 @@ func (r *DataImportReconciler) getDeploymentCfg(podSpec corev1.PodSpec) common.D
 		},
 		ResourceName:          types.NamespacedName{Namespace: r.dataImport.Namespace, Name: r.dataImport.Name},
 		LabelApplicationValue: dev1alpha1.LabelDataImportValue,
+		PodLabel:              r.names.PodLabel,
 	}
 }
 
 // stopImporter deletes the upload server and reports stopped only once the Deployment is gone and no
 // importer pod is left — captureSnapshotImportTarget depends on that before it captures the volume.
 func (r *DataImportReconciler) stopImporter(ctx context.Context) (stopped bool, err error) {
-	if _, err := common.DeleteDeployment(ctx, r.Client, r.Config.ControllerNamespace, r.names.DeployName); err != nil {
-		return false, err
+	for _, names := range r.allNames() {
+		if _, err := common.DeleteDeployment(ctx, r.Client, r.Reader, r.Config.ControllerNamespace, names.DeployName, dev1alpha1.LabelDataImportValue); err != nil {
+			return false, err
+		}
 	}
 
 	return r.importerPodsGone(ctx)
@@ -104,16 +107,21 @@ func (r *DataImportReconciler) stopImporter(ctx context.Context) (stopped bool, 
 // images/data-exporter performs no explicit fsync anywhere, so consistency of the captured volume rests
 // entirely on the kubelet's unmount, which completes before the Pod object is removed.
 func (r *DataImportReconciler) importerPodsGone(ctx context.Context) (bool, error) {
+	pods, err := r.importerPods(ctx)
+	return err == nil && len(pods) == 0, err
+}
+
+// importerPods does not read from the cache: a pod missing there may already write to the volume.
+func (r *DataImportReconciler) importerPods(ctx context.Context) ([]corev1.Pod, error) {
 	pods := new(corev1.PodList)
-	if err := r.Client.List(ctx, pods,
+	if err := r.Reader.List(ctx, pods,
 		client.InNamespace(r.Config.ControllerNamespace),
 		client.MatchingLabels{
 			dev1alpha1.LabelApplicationKey:                  dev1alpha1.LabelDataImportValue,
-			dev1alpha1.LabelStorageManagerDeploymentNameKey: r.names.DeployName,
+			dev1alpha1.LabelStorageManagerDeploymentNameKey: r.names.PodLabel,
 		},
 	); err != nil {
-		return false, fmt.Errorf("list importer pods: %w", err)
+		return nil, fmt.Errorf("list importer pods: %w", err)
 	}
-
-	return len(pods.Items) == 0, nil
+	return pods.Items, nil
 }

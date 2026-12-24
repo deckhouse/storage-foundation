@@ -83,6 +83,7 @@ func newImporterDeploymentReconciler(t *testing.T, extraObjects []client.Object,
 
 	r := &DataImportReconciler{
 		Client:     c,
+		Reader:     c,
 		Config:     &config.Options{ControllerNamespace: importerDeploymentControllerNS},
 		dataImport: di,
 		names:      common.NewNames(dev1alpha1.KindPVC, di.Name, di.Namespace, di.Name),

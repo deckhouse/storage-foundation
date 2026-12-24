@@ -42,6 +42,11 @@ type ServerContainerCfg struct {
 	LogLevel logger.Verbosity
 }
 
+// ServerURL is the address of a server pod inside the cluster.
+func ServerURL(podIP string) string {
+	return fmt.Sprintf("https://%s:%d/", podIP, FileServerPort)
+}
+
 func MakeServerContainer(ctx context.Context, client client.Client, cfg ServerContainerCfg) (*corev1.Container, error) {
 	logger := log.FromContext(ctx)
 

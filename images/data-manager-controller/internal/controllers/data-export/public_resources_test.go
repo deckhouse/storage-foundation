@@ -185,9 +185,11 @@ func TestReconcile_OrphanPublicResourcesTakenByDataImport(t *testing.T) {
 	})
 
 	require.Error(t, reconcileExport(r, "gone"), "the next reconcile has to look again")
+	require.NoError(t, base.Delete(context.Background(), ingress))
+	require.Error(t, reconcileExport(r, "gone"))
 
-	require.Len(t, preconditions, 2)
-	for i, uid := range []types.UID{"orphan-service", "orphan-ingress"} {
+	require.Len(t, preconditions, 2, "the Service tells the owner of the Ingress and must go last")
+	for i, uid := range []types.UID{"orphan-ingress", "orphan-service"} {
 		require.NotNil(t, preconditions[i])
 		assert.Equal(t, uid, *preconditions[i].UID)
 		assert.NotEmpty(t, *preconditions[i].ResourceVersion)

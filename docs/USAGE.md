@@ -882,6 +882,35 @@ objects and contact the administrator. Removing a finalizer is a last resort onl
 otherwise temporary PVCs, PVs, or Pods may remain in the cluster. Do not delete a PVC merely because of its name or an
 `app: data-importer` label.
 
+### Rolling the module back with an unfinished DataImport
+
+Versions of the module up to 1.3 give a DataImport the same names for its server objects in the `d8-storage-foundation`
+namespace as a DataExport of a PVC with the same name. Later versions name the objects of a DataImport
+`<TYPE>-for-import-<HASH>`, and versions up to 1.3 do not know these names. A DataImport started before the update keeps
+its old names until it ends.
+
+Before rolling the module back to version 1.3 or earlier, wait for every DataImport to end or delete it. This matters most
+if a DataExport of a PVC and a DataImport have the same name and namespace: after the rollback, the DataImport takes over
+or deletes the server objects of the DataExport.
+
+Versions before 1.0.1 import data in a different way and cannot continue an unfinished DataImport. If the module has been
+rolled back to one of versions 1.0.1–1.3 with an unfinished DataImport:
+
+- The uploaded data stays in its temporary PVC while the previous server runs. The import does not complete in this state: it reports
+  `Stopping the upload server before ...`, and a deleted DataImport stays in `Terminating`.
+- Stop the clients of the import and delete the objects the older version does not know:
+
+  ```bash
+  d8 k -n d8-storage-foundation get deployments,services,ingresses,secrets -o name | grep -- '-for-import-' \
+    | xargs -r d8 k -n d8-storage-foundation delete
+  ```
+
+- An import whose upload had finished then completes. Start any other upload again in a new DataImport.
+
+If the module is updated again instead, it deletes the extra objects itself. The upload server of an unfinished import
+restarts: wait until the DataImport reports `Ready=True`, then get `status.url`, `status.publicURL`, and `status.ca` again
+and continue the upload.
+
 ### A volume is left after a failed or deleted restore
 
 If a VolumeRestoreRequest (the module also creates one to export a snapshot) fails or is deleted while the storage is still creating the volume, the module does not create a PersistentVolumeClaim for that volume and does not delete the volume: the data may be needed. The volume is named in the `VRRVolumeKept` event of the VolumeRestoreRequest and in the log of the `provisioner` container of the CSI controller:
