@@ -2,6 +2,9 @@ date: "2026-xx-xx"
 summary: ""
 highlights: []
 
+new_features:
+  - "В `DataExport` снимка теперь можно указать StorageClass временного тома в поле `spec.storageClassName`. Так можно экспортировать снимок, собственный StorageClass которого больше не существует. StorageClass должен использовать тот же CSI-драйвер, что и данные снимка. В проекте модуль `multitenancy-manager` проверяет, что класс доступен проекту."
+
 fixes:
   - "Если `VolumeRestoreRequest` завершился с ошибкой или был удалён, пока хранилище ещё создавало том, неожиданный `PersistentVolumeClaim` больше не появляется. Сам том не удаляется: он указан в событии `VRRVolumeKept`, а уже созданный для него `PersistentVolume` переводится на политику `Retain`."
   - "`DataExport` снимка, StorageClass которого больше не существует, теперь завершается в фазе `Failed` с причиной `TargetFailed`, а в сообщении указано имя класса. Раньше такой экспорт бесконечно оставался в `Pending`. Связанный с ним `VolumeRestoreRequest` ждёт появления класса одну минуту, а затем сообщает причину `StorageClassNotFound`."

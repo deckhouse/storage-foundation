@@ -121,6 +121,24 @@ spec:
 apiVersion: multitenancy.deckhouse.io/v1alpha1
 kind: GrantableClusterResourceReference
 metadata:
+  name: storageclasses-dataexport
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  grantableClusterResourceName: storageclasses
+  rule:
+    apiGroups:
+    - storage-foundation.deckhouse.io
+    apiVersions:
+    - v1alpha1
+    resources:
+    - dataexports
+  fieldPaths:
+  - path: $.spec.storageClassName
+    defaulting: None
+---
+apiVersion: multitenancy.deckhouse.io/v1alpha1
+kind: GrantableClusterResourceReference
+metadata:
   name: storageclasses-volumerestorerequest-pvc
   {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
 spec:

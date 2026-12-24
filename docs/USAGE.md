@@ -331,6 +331,39 @@ Applying the manifest creates a DataExport but does not save data to the local d
 {{< /tab >}}
 {{< /tabs >}}
 
+#### Exporting a snapshot whose StorageClass no longer exists
+
+The data of a snapshot is restored into a temporary volume for the export. The volume is created in the StorageClass
+recorded in the snapshot. If that StorageClass has been deleted, the DataExport ends in the `Failed` phase with the
+`TargetFailed` reason. To export such a snapshot, name another StorageClass in `spec.storageClassName`:
+
+```yaml
+apiVersion: storage-foundation.deckhouse.io/v1alpha1
+kind: DataExport
+metadata:
+  name: my-snapshot-export
+  namespace: project
+spec:
+  ttl: 10m
+  storageClassName: <STORAGE_CLASS>
+  targetRef:
+    group: snapshot.storage.k8s.io
+    kind: VolumeSnapshot
+    name: my-snapshot
+```
+
+- The StorageClass must exist and use the same CSI driver as the snapshot data. Otherwise, the DataExport ends in the
+  `Failed` phase with the `TargetFailed` reason, and the message names the cause. The module does not choose
+  a StorageClass itself.
+- The storage must be able to restore the snapshot into this StorageClass. For example, it may have to belong to the same
+  storage cluster.
+- The field is available only for snapshots and cannot be set or changed in an existing DataExport. To use another
+  StorageClass, delete the DataExport and create a new one.
+- Versions of the module without this field ignore it. If the module is rolled back to such a version, it removes the
+  field from the DataExports it updates, and an export whose restore has not started yet uses the StorageClass recorded
+  in the snapshot. After updating the module again, check `spec.storageClassName` and recreate the DataExport if the
+  field is gone.
+
 #### Exporting a VirtualDisk used by a virtual machine
 
 A VirtualDisk is exported from its own volume, so the volume must not be in use: the export takes it over for the
@@ -545,6 +578,7 @@ A policy that lists the allowed classes makes the module's objects in the projec
 | PersistentVolumeClaim | `spec.storageClassName` | `storageclasses` |
 | DataImport | `spec.pvcTemplate.spec.storageClassName` (class of the target PVC) | `storageclasses` |
 | DataImport | `spec.storageParams.storageClassName` (class of the temporary volume) | `storageclasses` |
+| DataExport | `spec.storageClassName` (class of the temporary volume, for a snapshot) | `storageclasses` |
 | VolumeRestoreRequest | `spec.pvcTemplate.spec.storageClassName` | `storageclasses` |
 | VolumeSnapshot | `spec.volumeSnapshotClassName` | `volumesnapshotclasses` |
 | StatefulSet | `spec.volumeClaimTemplates[].spec.storageClassName` and the `volume.beta.kubernetes.io/storage-class` annotation of the template (DKP 1.78 and later) | `storageclasses` |
@@ -609,8 +643,8 @@ Take the following into account:
 - The PersistentVolumeClaim that a DataImport in `CreatePVC` mode or a VolumeRestoreRequest creates is checked once more when the module creates it:
   - If `pvcTemplate` of a DataImport names no class, the claim gets a class as any PersistentVolumeClaim without `spec.storageClassName`, see above. Without a default class of the project, it gets the default class of the cluster, which then has to be available to the project.
   - If the project loses the named class after the DataImport or VolumeRestoreRequest is created, the claim gets the default class of the project, or is rejected if the project has no available default. A DataImport reports the rejection in the `Ready` condition with the `TargetFailed` reason and the message of the refusal; a VolumeRestoreRequest reports it with a `VRRPVCCreateFailed` event. Both retry until the class is available again. A VolumeRestoreRequest whose claim got another class reports it with a `VRRStorageClassReplaced` event: the restored volume stays in the requested class.
-  - The temporary volumes of a DataImport in `PopulateData` mode and of a DataExport are created in the `d8-storage-foundation` namespace, where a policy does not apply. The class of the temporary volume of a DataImport is checked in the DataImport itself (`spec.storageParams.storageClassName`).
-- Disabling storage-foundation while multitenancy-manager is enabled removes the grants only this module registers: the `volumesnapshotclasses` grant and the DataImport and VolumeRestoreRequest references. Until they are registered again, a ClusterResourceGrantPolicy does not restrict VolumeSnapshotClass in projects, and the class fields of DataImport and VolumeRestoreRequest are not checked. To restore the checks, enable storage-foundation again. The `storageclasses` grant, its PersistentVolumeClaim reference `storageclasses-pvc` and its references for templates stay in the cluster: they carry `helm.sh/resource-policy: keep`, and multitenancy-manager takes them over, so the StorageClass of a PersistentVolumeClaim and of a template is still checked. A version of multitenancy-manager that does not ship the references for templates leaves them in the cluster without an owner.
+  - The temporary volumes of a DataImport in `PopulateData` mode and of a DataExport are created in the `d8-storage-foundation` namespace, where a policy does not apply. The class of the temporary volume of a DataImport is checked in the DataImport itself (`spec.storageParams.storageClassName`), and the class named in a DataExport is checked in the DataExport (`spec.storageClassName`). The class recorded in a snapshot is not checked when the DataExport names none.
+- Disabling storage-foundation while multitenancy-manager is enabled removes the grants only this module registers: the `volumesnapshotclasses` grant and the DataImport, DataExport, and VolumeRestoreRequest references. Until they are registered again, a ClusterResourceGrantPolicy does not restrict VolumeSnapshotClass in projects, and the class fields of DataImport, DataExport, and VolumeRestoreRequest are not checked. To restore the checks, enable storage-foundation again. The `storageclasses` grant, its PersistentVolumeClaim reference `storageclasses-pvc` and its references for templates stay in the cluster: they carry `helm.sh/resource-policy: keep`, and multitenancy-manager takes them over, so the StorageClass of a PersistentVolumeClaim and of a template is still checked. A version of multitenancy-manager that does not ship the references for templates leaves them in the cluster without an owner.
 - A project user sees the classes available to the project in the `AvailableClusterResource` objects. For `storageclasses` it shows `provisioner`, `reclaimPolicy`, `volumeBindingMode`, and `allowVolumeExpansion` of every class; for `volumesnapshotclasses`, `driver` and `deletionPolicy`. The `parameters` field of a class is not shown, because it can name secrets. Check the available classes with the following command:
 
   ```bash
@@ -704,7 +738,7 @@ Reasons of the DataExport `Ready` condition with `status: "False"`:
 |---|---|---|
 | `ValidationFailed` | The spec or the target did not pass validation: the target kind is not supported, a cluster-scoped VolumeSnapshotContent is referenced, the PVC is not `Bound`, or the PVC is in use. | Correct the spec or release the PVC. The message names the cause. |
 | `TargetNotFound` | The target object does not exist, its CRD is not installed, or `spec.targetRef.group` is missing or wrong. | Check `spec.targetRef`, including `group`, and the target object. |
-| `TargetFailed` | The snapshot data cannot be restored for the export: the StorageClass the snapshot was taken from no longer exists. | Create the StorageClass named in the message again, then create a new DataExport. |
+| `TargetFailed` | The snapshot data cannot be restored for the export: the StorageClass the snapshot was taken from no longer exists, or the StorageClass in `spec.storageClassName` does not exist or uses another CSI driver. | Create a new DataExport with a suitable StorageClass in `spec.storageClassName`. See [Exporting a snapshot whose StorageClass no longer exists](#exporting-a-snapshot-whose-storageclass-no-longer-exists). |
 | `TargetNotReady` | The snapshot target is not bound to a SnapshotContent of the `state-snapshotter` module yet, or that SnapshotContent has no data yet. | While the snapshot is being processed, wait until the `state-snapshotter` module sets `status.boundSnapshotContentName`. If the module skips the snapshot, it cannot be exported with DataExport. See [VolumeSnapshot fields added by the module](#volumesnapshot-fields-added-by-the-module). |
 | `PVConflict` | The PersistentVolume is already owned by another export, or its annotations are inconsistent. | See [Export is not published because of a PersistentVolume conflict](#export-is-not-published-because-of-a-persistentvolume-conflict). |
 | `DeploymentFailed` | The data transfer server could not be started. | Check the events and the controller logs. |

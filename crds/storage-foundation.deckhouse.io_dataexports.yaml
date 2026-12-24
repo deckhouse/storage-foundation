@@ -60,6 +60,14 @@ spec:
                 description: Enable external access to the exporter pod outside the
                   cluster.
                 type: boolean
+              storageClassName:
+                description: |-
+                  StorageClass of the temporary volume the snapshot data is restored into for the export.
+                  If omitted, the StorageClass recorded in the snapshot is used. Set it when that StorageClass
+                  no longer exists. The StorageClass must exist and use the same CSI driver as the snapshot data.
+                  Can be set only for a snapshot target and only when the DataExport is created.
+                minLength: 1
+                type: string
               targetRef:
                 description: |-
                   Reference to the target object for export. The target must be in the same namespace
@@ -108,6 +116,14 @@ spec:
                 == oldSelf.targetRef.name && (has(self.targetRef.group) ? self.targetRef.group
                 : "") == (has(oldSelf.targetRef.group) ? oldSelf.targetRef.group :
                 "")'
+            - message: spec.storageClassName cannot be set or changed after creation
+              rule: '!has(self.storageClassName) || (has(oldSelf.storageClassName)
+                && self.storageClassName == oldSelf.storageClassName)'
+            - message: spec.storageClassName can be set only for a snapshot target
+              rule: '!has(self.storageClassName) || !(((!has(self.targetRef.group)
+                || self.targetRef.group == "") && self.targetRef.kind == ''PersistentVolumeClaim'')
+                || (has(self.targetRef.group) && self.targetRef.group == ''virtualization.deckhouse.io''
+                && self.targetRef.kind == ''VirtualDisk''))'
           status:
             description: Status information for DataExport.
             properties:

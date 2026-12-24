@@ -26,9 +26,11 @@ import (
 	"testing"
 	"time"
 
+	snapv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -37,7 +39,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	clienttesting "k8s.io/client-go/testing"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	dev1alpha1 "github.com/deckhouse/storage-foundation/api/v1alpha1"
 	"github.com/deckhouse/storage-foundation/common"
@@ -339,6 +343,101 @@ func TestEnsureVolumeRestoreRequest_CreatesAndIsIdempotent(t *testing.T) {
 
 	// Second call must be a no-op (Get-before-Create), not an error.
 	require.NoError(t, r.ensureVolumeRestoreRequest(context.Background(), de, names, art))
+}
+
+func TestEnsureVolumeRestoreRequest_StorageClass(t *testing.T) {
+	const driver = "rbd.csi.example.com"
+
+	class := func(name, provisioner string) client.Object {
+		return &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Provisioner: provisioner}
+	}
+	vsc := &snapv1.VolumeSnapshotContent{
+		ObjectMeta: metav1.ObjectMeta{Name: "artifact"},
+		Spec:       snapv1.VolumeSnapshotContentSpec{Driver: driver},
+	}
+	csiPV := &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "artifact"}}
+	csiPV.Spec.CSI = &corev1.CSIPersistentVolumeSource{Driver: driver, VolumeHandle: "h"}
+	localPV := &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "artifact"}}
+
+	tests := []struct {
+		name         string
+		requested    string
+		artifactKind string
+		objects      []client.Object
+		readErr      error
+		wantClass    string
+		wantTerminal bool
+		wantNotReady bool
+		wantMessage  string
+	}{
+		{name: "not set: the class of the snapshot, unchecked", artifactKind: artifactKindVolumeSnapshotContent, wantClass: "recorded"},
+		{name: "same driver, VolumeSnapshotContent", requested: "other", artifactKind: artifactKindVolumeSnapshotContent,
+			objects: []client.Object{class("other", driver), vsc}, wantClass: "other"},
+		{name: "same driver, PersistentVolume", requested: "other", artifactKind: artifactKindPersistentVolume,
+			objects: []client.Object{class("other", driver), csiPV}, wantClass: "other"},
+		{name: "class not found", requested: "other", artifactKind: artifactKindVolumeSnapshotContent,
+			objects: []client.Object{vsc}, wantTerminal: true, wantMessage: "StorageClass other set in spec.storageClassName not found"},
+		{name: "another driver, VolumeSnapshotContent", requested: "other", artifactKind: artifactKindVolumeSnapshotContent,
+			objects: []client.Object{class("other", "nfs.csi.example.com"), vsc}, wantTerminal: true,
+			wantMessage: "uses the CSI driver nfs.csi.example.com, but the snapshot data belongs to " + driver},
+		{name: "another driver, PersistentVolume", requested: "other", artifactKind: artifactKindPersistentVolume,
+			objects: []client.Object{class("other", "nfs.csi.example.com"), csiPV}, wantTerminal: true,
+			wantMessage: "uses the CSI driver nfs.csi.example.com"},
+		{name: "not a CSI volume", requested: "other", artifactKind: artifactKindPersistentVolume,
+			objects: []client.Object{class("other", driver), localPV}, wantTerminal: true, wantMessage: "is not a CSI volume"},
+		{name: "artifact not found", requested: "other", artifactKind: artifactKindVolumeSnapshotContent,
+			objects: []client.Object{class("other", driver)}, wantNotReady: true, wantMessage: "VolumeSnapshotContent artifact with the snapshot data not found"},
+		{name: "API error is retried", requested: "other", artifactKind: artifactKindVolumeSnapshotContent,
+			readErr: errors.New("boom"), wantMessage: "boom"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			scheme := setupTestScheme()
+			require.NoError(t, storagev1.AddToScheme(scheme))
+			require.NoError(t, snapv1.AddToScheme(scheme))
+			r := newResolverReconciler()
+			r.Reader = fake.NewClientBuilder().WithScheme(scheme).WithObjects(tt.objects...).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						if tt.readErr != nil {
+							return tt.readErr
+						}
+						return c.Get(ctx, key, obj, opts...)
+					},
+				}).Build()
+
+			de := newSnapshotDataExport("snapshot.storage.k8s.io", "VolumeSnapshot", "leaf1")
+			de.Spec.StorageClassName = tt.requested
+			names := common.NewNamesFromShort(dev1alpha1.KindSnapshotShort, "leaf1", de.Namespace, de.Name)
+			art := &snapshotDataArtifact{ArtifactKind: tt.artifactKind, ArtifactName: "artifact", VolumeMode: "Block", StorageClassName: "recorded"}
+
+			err := r.ensureVolumeRestoreRequest(ctx, de, names, art)
+			vrr, getErr := r.Dynamic.Resource(volumeRestoreRequestGVR).Namespace(testControllerNamespace).Get(ctx, volumeRestoreRequestName(names), metav1.GetOptions{})
+
+			if tt.wantMessage == "" {
+				require.NoError(t, err)
+				require.NoError(t, getErr)
+				got, _, _ := unstructured.NestedString(vrr.Object, "spec", "pvcTemplate", "spec", "storageClassName")
+				assert.Equal(t, tt.wantClass, got)
+
+				// The class matters only until the restore is requested: losing it later must not fail the export.
+				r.Reader = fake.NewClientBuilder().WithScheme(scheme).Build()
+				require.NoError(t, r.ensureVolumeRestoreRequest(ctx, de, names, art))
+				return
+			}
+
+			require.ErrorContains(t, err, tt.wantMessage)
+			assert.True(t, kubeerrors.IsNotFound(getErr), "no VolumeRestoreRequest may be created")
+			assert.Equal(t, tt.wantTerminal, errors.Is(err, ErrTerminal))
+			assert.Equal(t, tt.wantTerminal, errors.Is(err, ErrTargetFailed))
+			assert.Equal(t, tt.wantNotReady, errors.Is(err, ErrTargetNotReady))
+			if tt.wantTerminal {
+				assert.Equal(t, common.PhaseFailed, computeDataExportPhase(de, err))
+			}
+		})
+	}
 }
 
 // staleAccessModesKey is the status.data key this module used to consume. It is spelled out in the test

@@ -26,7 +26,11 @@ import (
 	"github.com/deckhouse/storage-foundation/api/v1alpha1"
 )
 
-const targetRefImmutable = "spec.targetRef is immutable"
+const (
+	targetRefImmutable        = "spec.targetRef is immutable"
+	storageClassNameImmutable = "spec.storageClassName cannot be set or changed after creation"
+	storageClassNameSnapshot  = "spec.storageClassName can be set only for a snapshot target"
+)
 
 func pvcExport(namespace, name string) *v1alpha1.DataExport {
 	return &v1alpha1.DataExport{
@@ -48,6 +52,12 @@ func snapshotExport(namespace, name string) *v1alpha1.DataExport {
 	return de
 }
 
+func snapshotExportWithClass(namespace, name string) *v1alpha1.DataExport {
+	de := snapshotExport(namespace, name)
+	de.Spec.StorageClassName = "fast"
+	return de
+}
+
 func TestDataExportCreate(t *testing.T) {
 	ns := createNamespace(t, "dataexport-create")
 
@@ -58,6 +68,35 @@ func TestDataExportCreate(t *testing.T) {
 	}{
 		{name: "PersistentVolumeClaim", de: pvcExport},
 		{name: "VolumeSnapshot", de: snapshotExport},
+		{name: "storageClassName for VolumeSnapshot", de: snapshotExportWithClass},
+		{
+			name: "storageClassName for VirtualDiskSnapshot",
+			de: func(namespace, name string) *v1alpha1.DataExport {
+				de := snapshotExportWithClass(namespace, name)
+				de.Spec.TargetRef.Group = "virtualization.deckhouse.io"
+				de.Spec.TargetRef.Kind = "VirtualDiskSnapshot"
+				return de
+			},
+		},
+		{
+			name: "storageClassName for PersistentVolumeClaim",
+			de: func(namespace, name string) *v1alpha1.DataExport {
+				de := pvcExport(namespace, name)
+				de.Spec.StorageClassName = "fast"
+				return de
+			},
+			wantErr: []string{storageClassNameSnapshot},
+		},
+		{
+			name: "storageClassName for VirtualDisk",
+			de: func(namespace, name string) *v1alpha1.DataExport {
+				de := snapshotExportWithClass(namespace, name)
+				de.Spec.TargetRef.Group = "virtualization.deckhouse.io"
+				de.Spec.TargetRef.Kind = "VirtualDisk"
+				return de
+			},
+			wantErr: []string{storageClassNameSnapshot},
+		},
 		{
 			name: "bare VolumeSnapshotContent",
 			de: func(namespace, name string) *v1alpha1.DataExport {
@@ -170,6 +209,26 @@ func TestDataExportUpdate(t *testing.T) {
 			wantErr: []string{targetRefImmutable},
 		},
 		{
+			name:    "storageClassName changed",
+			de:      snapshotExportWithClass,
+			change:  func(de *v1alpha1.DataExport) { de.Spec.StorageClassName = "slow" },
+			wantErr: []string{storageClassNameImmutable},
+		},
+		{
+			name:    "storageClassName added",
+			de:      snapshotExport,
+			change:  func(de *v1alpha1.DataExport) { de.Spec.StorageClassName = "fast" },
+			wantErr: []string{storageClassNameImmutable},
+		},
+		{
+			name: "finalizer written by a controller that does not know storageClassName",
+			de:   snapshotExportWithClass,
+			change: func(de *v1alpha1.DataExport) {
+				de.Spec.StorageClassName = ""
+				de.Finalizers = []string{v1alpha1.StorageManagerFinalizerName}
+			},
+		},
+		{
 			name: "ttl, publish and publicIngress are mutable",
 			de:   pvcExport,
 			change: func(de *v1alpha1.DataExport) {
@@ -201,4 +260,12 @@ func TestDataExportUpdateEmptyGroup(t *testing.T) {
 
 	unstructured.RemoveNestedField(de.Object, "spec", "targetRef", "group")
 	expectAdmission(t, k8sClient.Update(context.Background(), de))
+}
+
+func TestDataExportEmptyStorageClassName(t *testing.T) {
+	ns := createNamespace(t, "dataexport-empty-class")
+
+	de := toUnstructured(snapshotExport(ns, "empty-class"))
+	setField(de, "", "spec", "storageClassName")
+	expectCreate(t, de, "spec.storageClassName", "should be at least 1 chars long")
 }

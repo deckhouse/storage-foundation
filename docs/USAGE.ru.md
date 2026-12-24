@@ -331,6 +331,38 @@ d8 k -n project get dataexports.storage-foundation.deckhouse.io my-export
 {{< /tab >}}
 {{< /tabs >}}
 
+#### Экспорт снимка, StorageClass которого больше не существует
+
+Для экспорта данные снимка восстанавливаются во временный том. Он создаётся в StorageClass, записанном в снимке. Если
+этот StorageClass удалён, DataExport завершается в фазе `Failed` с причиной `TargetFailed`. Чтобы экспортировать такой
+снимок, укажите другой StorageClass в `spec.storageClassName`:
+
+```yaml
+apiVersion: storage-foundation.deckhouse.io/v1alpha1
+kind: DataExport
+metadata:
+  name: my-snapshot-export
+  namespace: project
+spec:
+  ttl: 10m
+  storageClassName: <STORAGE_CLASS>
+  targetRef:
+    group: snapshot.storage.k8s.io
+    kind: VolumeSnapshot
+    name: my-snapshot
+```
+
+- StorageClass должен существовать и использовать тот же CSI-драйвер, что и данные снимка. Иначе DataExport завершается
+  в фазе `Failed` с причиной `TargetFailed`, а в сообщении указано, что именно не подошло. Сам модуль StorageClass
+  не подбирает.
+- Хранилище должно уметь восстановить снимок в этот StorageClass. Например, может требоваться, чтобы он относился к тому
+  же кластеру хранения.
+- Поле доступно только для снимков. Задать или изменить его в существующем DataExport нельзя: чтобы использовать другой
+  StorageClass, удалите DataExport и создайте новый.
+- Версии модуля без этого поля его не учитывают. Если откатить модуль на такую версию, она удаляет поле из тех DataExport,
+  которые обновляет, а экспорт, восстановление для которого ещё не началось, использует StorageClass, записанный в снимке.
+  После повторного обновления модуля проверьте `spec.storageClassName` и, если поле пропало, пересоздайте DataExport.
+
 #### Экспорт VirtualDisk, который использует виртуальная машина
 
 VirtualDisk экспортируется из собственного тома, поэтому том должен быть свободен: на время передачи экспорт забирает
@@ -546,6 +578,7 @@ d8 k -n project get dataimports.storage-foundation.deckhouse.io data-import -o j
 | PersistentVolumeClaim | `spec.storageClassName` | `storageclasses` |
 | DataImport | `spec.pvcTemplate.spec.storageClassName` (класс целевого PVC) | `storageclasses` |
 | DataImport | `spec.storageParams.storageClassName` (класс временного тома) | `storageclasses` |
+| DataExport | `spec.storageClassName` (класс временного тома, для снимка) | `storageclasses` |
 | VolumeRestoreRequest | `spec.pvcTemplate.spec.storageClassName` | `storageclasses` |
 | VolumeSnapshot | `spec.volumeSnapshotClassName` | `volumesnapshotclasses` |
 | StatefulSet | `spec.volumeClaimTemplates[].spec.storageClassName` и аннотация `volume.beta.kubernetes.io/storage-class` шаблона (DKP 1.78 и новее) | `storageclasses` |
@@ -610,8 +643,8 @@ spec:
 - PersistentVolumeClaim, который создаёт DataImport в режиме `CreatePVC` или VolumeRestoreRequest, проверяется ещё раз, когда его создаёт модуль:
   - Если в `pvcTemplate` у DataImport класс не указан, PVC получает класс так же, как любой PersistentVolumeClaim без `spec.storageClassName` (см. выше). Если класса проекта по умолчанию нет, PVC получает класс кластера по умолчанию, и тогда он должен быть доступен проекту.
   - Если проект потерял указанный класс после создания DataImport или VolumeRestoreRequest, PVC получает класс проекта по умолчанию, а если доступного класса по умолчанию нет — отклоняется. DataImport сообщает об отказе в условии `Ready` с причиной `TargetFailed` и текстом отказа, VolumeRestoreRequest — событием `VRRPVCCreateFailed`. Оба повторяют попытку, пока класс снова не станет доступен. Если PVC от VolumeRestoreRequest получил другой класс, VolumeRestoreRequest сообщает об этом событием `VRRStorageClassReplaced`: восстановленный том остаётся в запрошенном классе.
-  - Временные тома DataImport в режиме `PopulateData` и DataExport создаются в неймспейсе `d8-storage-foundation`, на который политика не действует. Класс временного тома DataImport проверяется в самом DataImport (`spec.storageParams.storageClassName`).
-- Если отключить storage-foundation при включённом multitenancy-manager, удаляются гранты, которые регистрирует только этот модуль: грант `volumesnapshotclasses` и ссылки из DataImport и VolumeRestoreRequest. Пока они не зарегистрированы снова, ClusterResourceGrantPolicy не ограничивает в проектах VolumeSnapshotClass, а поля классов в DataImport и VolumeRestoreRequest не проверяются. Чтобы вернуть проверки, снова включите storage-foundation. Грант `storageclasses`, его ссылка из PersistentVolumeClaim `storageclasses-pvc` и ссылки из шаблонов остаются в кластере: у них аннотация `helm.sh/resource-policy: keep`, и их забирает себе multitenancy-manager, поэтому StorageClass в PersistentVolumeClaim и в шаблонах по-прежнему проверяется. Версия multitenancy-manager, которая не поставляет ссылки из шаблонов, оставляет их в кластере без владельца.
+  - Временные тома DataImport в режиме `PopulateData` и DataExport создаются в неймспейсе `d8-storage-foundation`, на который политика не действует. Класс временного тома DataImport проверяется в самом DataImport (`spec.storageParams.storageClassName`), а класс, указанный в DataExport, — в DataExport (`spec.storageClassName`). Если в DataExport класс не указан, класс, записанный в снимке, не проверяется.
+- Если отключить storage-foundation при включённом multitenancy-manager, удаляются гранты, которые регистрирует только этот модуль: грант `volumesnapshotclasses` и ссылки из DataImport, DataExport и VolumeRestoreRequest. Пока они не зарегистрированы снова, ClusterResourceGrantPolicy не ограничивает в проектах VolumeSnapshotClass, а поля классов в DataImport, DataExport и VolumeRestoreRequest не проверяются. Чтобы вернуть проверки, снова включите storage-foundation. Грант `storageclasses`, его ссылка из PersistentVolumeClaim `storageclasses-pvc` и ссылки из шаблонов остаются в кластере: у них аннотация `helm.sh/resource-policy: keep`, и их забирает себе multitenancy-manager, поэтому StorageClass в PersistentVolumeClaim и в шаблонах по-прежнему проверяется. Версия multitenancy-manager, которая не поставляет ссылки из шаблонов, оставляет их в кластере без владельца.
 - Пользователь проекта видит доступные проекту классы в объектах `AvailableClusterResource`. Для `storageclasses` показаны `provisioner`, `reclaimPolicy`, `volumeBindingMode` и `allowVolumeExpansion` каждого класса, для `volumesnapshotclasses` — `driver` и `deletionPolicy`. Поле `parameters` класса не показывается, потому что в нём могут быть имена секретов. Доступные классы проверяются так:
 
   ```bash
@@ -706,7 +739,7 @@ d8 k -n project get events --sort-by=.lastTimestamp
 |---|---|---|
 | `ValidationFailed` | Спецификация или целевой объект не прошли проверку: неподдерживаемый вид цели, ссылка на cluster-wide-ресурс VolumeSnapshotContent, PVC не в состоянии `Bound` или PVC используется. | Исправьте спецификацию или освободите PVC. Причина указана в сообщении. |
 | `TargetNotFound` | Целевой объект не существует, его CRD не установлен либо поле `spec.targetRef.group` не заполнено или заполнено неверно. | Проверьте `spec.targetRef`, включая `group`, и целевой объект. |
-| `TargetFailed` | Данные снимка нельзя восстановить для экспорта: StorageClass, с которого сделан снимок, больше не существует. | Снова создайте StorageClass, указанный в сообщении, затем создайте новый DataExport. |
+| `TargetFailed` | Данные снимка нельзя восстановить для экспорта: StorageClass, с которого сделан снимок, больше не существует либо StorageClass из `spec.storageClassName` не существует или использует другой CSI-драйвер. | Создайте новый DataExport с подходящим StorageClass в `spec.storageClassName`. См. [«Экспорт снимка, StorageClass которого больше не существует»](#экспорт-снимка-storageclass-которого-больше-не-существует). |
 | `TargetNotReady` | Снимок-цель ещё не привязан к SnapshotContent модуля `state-snapshotter` или у этого SnapshotContent ещё нет данных. | Пока снимок обрабатывается, дождитесь, когда модуль `state-snapshotter` заполнит `status.boundSnapshotContentName`. Если модуль пропускает снимок, экспортировать его через DataExport нельзя. См. [«Поля VolumeSnapshot, добавленные модулем»](#поля-volumesnapshot-добавленные-модулем). |
 | `PVConflict` | PersistentVolume уже принадлежит другому экспорту или его аннотации противоречивы. | См. [«Экспорт не публикуется из-за конфликта PersistentVolume»](#экспорт-не-публикуется-из-за-конфликта-persistentvolume). |
 | `DeploymentFailed` | Не удалось запустить сервер передачи данных. | Проверьте события и логи контроллера. |

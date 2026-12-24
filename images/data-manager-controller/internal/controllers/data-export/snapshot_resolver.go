@@ -21,7 +21,9 @@ import (
 	"fmt"
 	"time"
 
+	snapv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -268,6 +270,14 @@ func (r *DataexportReconciler) ensureVolumeRestoreRequest(ctx context.Context, d
 		return fmt.Errorf("get VolumeRestoreRequest %s: %w", name, err)
 	}
 
+	storageClassName := art.StorageClassName
+	if dataExport.Spec.StorageClassName != "" {
+		if err := r.checkRequestedStorageClass(ctx, dataExport.Spec.StorageClassName, art); err != nil {
+			return err
+		}
+		storageClassName = dataExport.Spec.StorageClassName
+	}
+
 	// art.VolumeMode is guaranteed non-empty (resolveSnapshotDataArtifact rejects an empty one as
 	// not-ready), so the required pvcTemplate volumeMode comes straight from the trusted status.data.
 	// pvcTemplate describes the export PVC the restore creates; its namespace is implicit = the VRR
@@ -275,8 +285,8 @@ func (r *DataexportReconciler) ensureVolumeRestoreRequest(ctx context.Context, d
 	pvcSpec := map[string]interface{}{
 		"volumeMode": art.VolumeMode,
 	}
-	if art.StorageClassName != "" {
-		pvcSpec["storageClassName"] = art.StorageClassName
+	if storageClassName != "" {
+		pvcSpec["storageClassName"] = storageClassName
 	}
 	// accessModes is deliberately absent, not forgotten. The export PVC is a short-lived transit volume
 	// mounted by exactly one exporter pod, so the source volume's modes carry no meaning here — the
@@ -328,6 +338,60 @@ func (r *DataexportReconciler) ensureVolumeRestoreRequest(ctx context.Context, d
 	log.FromContext(ctx).Info("Created VolumeRestoreRequest for snapshot export of DataExport",
 		"volumeRestoreRequest", name, "artifactKind", art.ArtifactKind, "artifactName", art.ArtifactName)
 	return nil
+}
+
+// checkRequestedStorageClass verifies that the class named in spec.storageClassName can serve the restore.
+// The external-provisioner ignores a VolumeRestoreRequest whose class belongs to another driver, so
+// without this check such an export would stay Pending forever with nothing to explain it. The class cannot
+// be changed in an existing DataExport, so a class that does not fit fails the export for good; that is
+// why everything is read past the cache.
+func (r *DataexportReconciler) checkRequestedStorageClass(ctx context.Context, name string, art *snapshotDataArtifact) error {
+	sc := &storagev1.StorageClass{}
+	if err := r.Reader.Get(ctx, types.NamespacedName{Name: name}, sc); err != nil {
+		if kubeerrors.IsNotFound(err) {
+			return fmt.Errorf("%w: %w: StorageClass %s set in spec.storageClassName not found", ErrTerminal, ErrTargetFailed, name)
+		}
+		return fmt.Errorf("get StorageClass %s: %w", name, err)
+	}
+
+	driver, err := r.artifactDriver(ctx, art)
+	if err != nil {
+		return err
+	}
+	if sc.Provisioner != driver {
+		return fmt.Errorf("%w: %w: StorageClass %s set in spec.storageClassName uses the CSI driver %s, but the snapshot data belongs to %s",
+			ErrTerminal, ErrTargetFailed, name, sc.Provisioner, driver)
+	}
+	return nil
+}
+
+// artifactDriver returns the CSI driver that holds the snapshot data.
+func (r *DataexportReconciler) artifactDriver(ctx context.Context, art *snapshotDataArtifact) (string, error) {
+	key := types.NamespacedName{Name: art.ArtifactName}
+
+	if art.ArtifactKind == artifactKindVolumeSnapshotContent {
+		vsc := &snapv1.VolumeSnapshotContent{}
+		if err := r.Reader.Get(ctx, key, vsc); err != nil {
+			return "", artifactReadError(err, art)
+		}
+		return vsc.Spec.Driver, nil
+	}
+
+	pv := &corev1.PersistentVolume{}
+	if err := r.Reader.Get(ctx, key, pv); err != nil {
+		return "", artifactReadError(err, art)
+	}
+	if pv.Spec.CSI == nil {
+		return "", fmt.Errorf("%w: %w: PersistentVolume %s with the snapshot data is not a CSI volume", ErrTerminal, ErrTargetFailed, art.ArtifactName)
+	}
+	return pv.Spec.CSI.Driver, nil
+}
+
+func artifactReadError(err error, art *snapshotDataArtifact) error {
+	if kubeerrors.IsNotFound(err) {
+		return fmt.Errorf("%s %s with the snapshot data not found: %w", art.ArtifactKind, art.ArtifactName, ErrTargetNotReady)
+	}
+	return fmt.Errorf("get %s %s: %w", art.ArtifactKind, art.ArtifactName, err)
 }
 
 // deleteVolumeRestoreRequest removes the export's VolumeRestoreRequest on teardown (idempotent;

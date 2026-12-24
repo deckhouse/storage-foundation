@@ -26,7 +26,7 @@ import (
 // with the Deckhouse-only x-kubernetes-immutable extension): only spec.targetRef
 // -- the export identity -- is locked after creation, by the CEL transition rule
 // on DataExportSpec. The other spec fields (ttl, publish, publicIngress) may still
-// change. This mirrors DataImport, which locks only spec.mode and spec.snapshotRef.
+// change; storageClassName can only be dropped. This mirrors DataImport, which locks only spec.mode and spec.snapshotRef.
 //
 // The status is the DataExportImportStatus shared with DataImport; its
 // DataExport-specific descriptions and enums are set here. status.data is
@@ -97,9 +97,15 @@ type DataExportList struct {
 // self.targetRef == oldSelf.targetRef would wrongly flag that serialization no-op
 // as a mutation and reject the controller's own finalizer/status update, wedging
 // reconciliation.
+//
+// storageClassName is locked too, but dropping it is allowed: a controller of a
+// version without the field writes the object back without it, and rejecting that
+// write would wedge the finalizer during an update or a rollback of the module.
 
 // +k8s:deepcopy-gen=true
 // +kubebuilder:validation:XValidation:rule="self.targetRef.kind == oldSelf.targetRef.kind && self.targetRef.name == oldSelf.targetRef.name && (has(self.targetRef.group) ? self.targetRef.group : \"\") == (has(oldSelf.targetRef.group) ? oldSelf.targetRef.group : \"\")",message="spec.targetRef is immutable"
+// +kubebuilder:validation:XValidation:rule="!has(self.storageClassName) || (has(oldSelf.storageClassName) && self.storageClassName == oldSelf.storageClassName)",message="spec.storageClassName cannot be set or changed after creation"
+// +kubebuilder:validation:XValidation:rule="!has(self.storageClassName) || !(((!has(self.targetRef.group) || self.targetRef.group == \"\") && self.targetRef.kind == 'PersistentVolumeClaim') || (has(self.targetRef.group) && self.targetRef.group == 'virtualization.deckhouse.io' && self.targetRef.kind == 'VirtualDisk'))",message="spec.storageClassName can be set only for a snapshot target"
 type DataExportSpec struct {
 	// Time-to-live duration after the last user request. Acceptable values: <number>s, <number>m, <number>h. For example, 5m, 2h45m, or 24h.
 	// +kubebuilder:validation:Pattern=`^([0-9]+(\.[0-9]+)?h)?([0-9]+(\.[0-9]+)?m)?([0-9]+s)?$`
@@ -116,6 +122,13 @@ type DataExportSpec struct {
 	// directly; snapshot resources can also be used as export targets. A cluster-scoped
 	// VolumeSnapshotContent cannot be used as an export target.
 	TargetRef DataExportTargetRefSpec `json:"targetRef"`
+	// StorageClass of the temporary volume the snapshot data is restored into for the export.
+	// If omitted, the StorageClass recorded in the snapshot is used. Set it when that StorageClass
+	// no longer exists. The StorageClass must exist and use the same CSI driver as the snapshot data.
+	// Can be set only for a snapshot target and only when the DataExport is created.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	StorageClassName string `json:"storageClassName,omitempty"`
 }
 
 // DataExportTargetRefSpec references the export target by GroupKind + name (namespace is implicit = the

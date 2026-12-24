@@ -2,6 +2,9 @@ date: "2026-xx-xx"
 summary: ""
 highlights: []
 
+new_features:
+  - "A `DataExport` of a snapshot can now name the StorageClass of its temporary volume in `spec.storageClassName`. This makes it possible to export a snapshot whose own StorageClass no longer exists. The StorageClass must use the same CSI driver as the snapshot data. In a project, the `multitenancy-manager` module checks that the class is available to the project."
+
 fixes:
   - "If a `VolumeRestoreRequest` fails or is deleted while the storage is still creating the volume, an unexpected `PersistentVolumeClaim` no longer appears. The volume is not deleted: a `VRRVolumeKept` event names it, and a `PersistentVolume` already created for it is switched to the `Retain` policy."
   - "A `DataExport` of a snapshot whose StorageClass no longer exists now ends with the `Failed` phase and the `TargetFailed` reason, and the message names the class. Before, it stayed `Pending` forever. The `VolumeRestoreRequest` behind it waits one minute for the class and then reports `StorageClassNotFound`."
