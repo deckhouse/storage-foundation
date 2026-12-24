@@ -36,11 +36,11 @@ func TestWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	three, zero := uint64(3), uint64(0)
+	three, zero, last := uint64(3), uint64(0), uint64(1725963141)
 	down, up := true, false
 	vols := []volumes.Volume{
-		{PodUID: "uid-a", PersistentVolume: "pvc-a", Driver: "rbd.csi.ceph.com", FSType: "ext4", ReadOnly: true, FilesystemErrors: &three},
-		{PodUID: "uid-c", PersistentVolume: "pvc-a", Driver: "rbd.csi.ceph.com", FSType: "ext4", ReadOnly: true, FilesystemErrors: &three},
+		{PodUID: "uid-a", PersistentVolume: "pvc-a", Driver: "rbd.csi.ceph.com", FSType: "ext4", ReadOnly: true, FilesystemErrors: &three, LastErrorTime: &last},
+		{PodUID: "uid-c", PersistentVolume: "pvc-a", Driver: "rbd.csi.ceph.com", FSType: "ext4", ReadOnly: true, FilesystemErrors: &three, LastErrorTime: &last},
 		{PodUID: "uid-b", PersistentVolume: "pvc-b", Driver: "nfs.csi.storage.deckhouse.io", FSType: "nfs4"},
 		{PodUID: "uid-d", PersistentVolume: "pvc-d", Driver: "local.csi.storage.deckhouse.io", FSType: "ext4", FilesystemErrors: &zero},
 		{PodUID: "uid-e", PersistentVolume: "pvc-e", Driver: "local.csi.storage.deckhouse.io", FSType: "xfs", Shutdown: &down},
@@ -75,8 +75,8 @@ func TestWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse written file: %v\n%s", err, raw)
 	}
-	if len(families) != 3 {
-		t.Fatalf("written file holds %d metric families; want 3:\n%s", len(families), raw)
+	if len(families) != 4 {
+		t.Fatalf("written file holds %d metric families; want 4:\n%s", len(families), raw)
 	}
 
 	checkSeries(t, families, ReadOnlyMetric, []string{"persistentvolume", "driver", "pod_uid", "fstype"}, map[string]float64{
@@ -91,6 +91,9 @@ func TestWrite(t *testing.T) {
 	checkSeries(t, families, FilesystemErrorsMetric, []string{"persistentvolume", "driver", "fstype"}, map[string]float64{
 		"pvc-a|rbd.csi.ceph.com|ext4":               3,
 		"pvc-d|local.csi.storage.deckhouse.io|ext4": 0,
+	})
+	checkSeries(t, families, LastErrorTimeMetric, []string{"persistentvolume", "driver", "fstype"}, map[string]float64{
+		"pvc-a|rbd.csi.ceph.com|ext4": 1725963141,
 	})
 	checkSeries(t, families, ShutdownMetric, []string{"persistentvolume", "driver", "fstype"}, map[string]float64{
 		"pvc-e|local.csi.storage.deckhouse.io|xfs": 1,

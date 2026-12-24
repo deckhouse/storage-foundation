@@ -31,6 +31,7 @@ import (
 const (
 	ReadOnlyMetric         = "storage_foundation_volume_read_only"
 	FilesystemErrorsMetric = "storage_foundation_volume_filesystem_errors"
+	LastErrorTimeMetric    = "storage_foundation_volume_filesystem_last_error_timestamp_seconds"
 	ShutdownMetric         = "storage_foundation_volume_filesystem_shutdown"
 )
 
@@ -43,6 +44,11 @@ func Write(path string, vols []volumes.Volume) error {
 	filesystemErrors := prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: FilesystemErrorsMetric,
 		Help: "Number of errors the ext4 filesystem of a CSI volume a pod mounts writable has recorded in its superblock since it was last checked with fsck.",
+	}, []string{"persistentvolume", "driver", "fstype"})
+
+	lastErrorTime := prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: LastErrorTimeMetric,
+		Help: "Unix time of the last error the ext4 filesystem of a CSI volume a pod mounts writable has recorded in its superblock. There is no series without recorded errors.",
 	}, []string{"persistentvolume", "driver", "fstype"})
 
 	shutdown := prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -66,6 +72,9 @@ func Write(path string, vols []volumes.Volume) error {
 		if v.FilesystemErrors != nil {
 			filesystemErrors.WithLabelValues(v.PersistentVolume, v.Driver, v.FSType).Set(float64(*v.FilesystemErrors))
 		}
+		if v.LastErrorTime != nil {
+			lastErrorTime.WithLabelValues(v.PersistentVolume, v.Driver, v.FSType).Set(float64(*v.LastErrorTime))
+		}
 	}
 
 	registry := prometheus.NewPedanticRegistry()
@@ -73,6 +82,9 @@ func Write(path string, vols []volumes.Volume) error {
 		return err
 	}
 	if err := registry.Register(filesystemErrors); err != nil {
+		return err
+	}
+	if err := registry.Register(lastErrorTime); err != nil {
 		return err
 	}
 	if err := registry.Register(shutdown); err != nil {

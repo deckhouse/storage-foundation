@@ -43,6 +43,7 @@ type Volume struct {
 	Major            int
 	Minor            int
 	FilesystemErrors *uint64
+	LastErrorTime    *uint64
 	Shutdown         *bool
 }
 

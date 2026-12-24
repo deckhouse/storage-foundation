@@ -33,6 +33,19 @@ func Supported(fstype string) bool {
 }
 
 func Count(sysDir string, fstype string, major, minor int) (uint64, bool, error) {
+	return readAttr(sysDir, fstype, major, minor, "errors_count")
+}
+
+// LastErrorTime returns the Unix time of the last error the filesystem has recorded; false means that no time is recorded.
+func LastErrorTime(sysDir string, fstype string, major, minor int) (uint64, bool, error) {
+	t, ok, err := readAttr(sysDir, fstype, major, minor, "last_error_time")
+	if err != nil || !ok || t == 0 {
+		return 0, false, err
+	}
+	return t, true, nil
+}
+
+func readAttr(sysDir string, fstype string, major, minor int, attr string) (uint64, bool, error) {
 	if !Supported(fstype) {
 		return 0, false, nil
 	}
@@ -44,7 +57,7 @@ func Count(sysDir string, fstype string, major, minor int) (uint64, bool, error)
 		}
 		return 0, false, fmt.Errorf("resolve the block device %d:%d: %w", major, minor, err)
 	}
-	path := filepath.Join(sysDir, "fs", "ext4", filepath.Base(target), "errors_count")
+	path := filepath.Join(sysDir, "fs", "ext4", filepath.Base(target), attr)
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

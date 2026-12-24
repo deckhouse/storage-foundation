@@ -143,8 +143,20 @@ func (s *scanner) scan() bool {
 			errs = append(errs, fmt.Errorf("read the error counter of the filesystem of %s: %w", vols[i].PersistentVolume, err))
 			continue
 		}
+		if !ok {
+			continue
+		}
+		vols[i].FilesystemErrors = &count
+		if count == 0 {
+			continue
+		}
+		last, ok, err := fserrors.LastErrorTime(s.cfg.sysDir, vols[i].FSType, vols[i].Major, vols[i].Minor)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read the time of the last error of the filesystem of %s: %w", vols[i].PersistentVolume, err))
+			continue
+		}
 		if ok {
-			vols[i].FilesystemErrors = &count
+			vols[i].LastErrorTime = &last
 		}
 	}
 	errs = append(errs, s.probeShutdown(vols)...)
