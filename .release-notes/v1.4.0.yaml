@@ -1,0 +1,40 @@
+date: "2026-12-25"
+
+summary: "Deckhouse Engine nodes get DRBD and the NFSv3 daemons, snapshots can be exported after their StorageClass is deleted, and `DataExport` and `DataImport` no longer interfere with each other."
+
+highlights:
+  - "On Deckhouse Engine nodes, the module now delivers DRBD for `sds-replicated-volume` and the `rpcbind` and `rpc.statd` daemons for NFSv3 volumes of `csi-nfs`."
+  - "A `DataExport` of a snapshot can name the StorageClass of its temporary volume in `spec.storageClassName`, so a snapshot can be exported after its own StorageClass is deleted."
+  - "Several `DataExport` and `DataImport` objects no longer take volumes, addresses and Kubernetes objects from each other, and `status.publicURL` of a `DataExport` appears when the address works."
+
+new_features:
+  - "On Deckhouse Engine nodes, the module now supplies DRBD 9.2.19-flant.22 as a signed system extension for the new control plane of `sds-replicated-volume`. The extension is installed only on the nodes that `sds-replicated-volume` labels with `storage.deckhouse.io/sds-replicated-volume-drbd`."
+  - "On Deckhouse Engine nodes, the module now supplies `rpcbind` and `rpc.statd` as the signed system extension `nfsv3`. NFSv3 volumes and their file locks need both daemons. The extension is installed only on nodes with the `storage.deckhouse.io/csi-nfs-v3` label. A `csi-nfs` version that sets this label is required; it will be released separately."
+  - "A `DataExport` of a snapshot can now name the StorageClass of its temporary volume in `spec.storageClassName`. This makes it possible to export a snapshot whose own StorageClass no longer exists. The StorageClass must use the same CSI driver as the snapshot data. In a project, the `multitenancy-manager` module checks that the class is available to the project."
+
+improvements:
+  - "The `PersistentVolumeFilesystemErrors` alert now shows when the last error happened. If the last error is more than 7 days old, the severity of the alert is 8 instead of 5. The alert fires until the filesystem is checked, and no longer waits 1 minute before firing. The time is also available in the new `storage_foundation_volume_filesystem_last_error_timestamp_seconds` metric."
+  - "A `DataExport` of a `VirtualDisk` that is waiting for the disk now reports the reason in the `Ready` condition: the running virtual machine that uses the disk, an image being created from it, or a disk that is not ready. The export checks the disk every 10 seconds and starts soon after it is released."
+
+fixes:
+  - "If a `VolumeRestoreRequest` fails or is deleted while the storage is still creating the volume, an unexpected `PersistentVolumeClaim` no longer appears. The volume is not deleted: a `VRRVolumeKept` event names it, and a `PersistentVolume` already created for it is switched to the `Retain` policy."
+  - "A `DataExport` of a snapshot whose StorageClass no longer exists now ends with the `Failed` phase and the `TargetFailed` reason, and the message names the class. Before, it stayed `Pending` forever. The `VolumeRestoreRequest` behind it waits one minute for the class and then reports `StorageClassNotFound`."
+  - "Deleting a `DataExport` no longer affects another one of the same `PersistentVolumeClaim`. Deleting an export that was still waiting returned the volume to the user and dropped the temporary `Retain` reclaim policy while the first export was serving it. Two exports created at the same time can no longer take the volume from each other either."
+  - "A `DataExport` whose `PersistentVolumeClaim` is not bound, or whose `PersistentVolume` no longer exists, can now be deleted. Before, the deletion failed with `CleanupFailed`."
+  - "Publishing a `DataExport` or a `DataImport` no longer crashes a reconcile when the new Ingress is not visible to the controller yet. The public address appeared only after a retry."
+  - "Starting with Deckhouse 1.80, the `admission-policy-engine` module denies Pods that violate the Restricted Pod Security Standard in the `d8-*` namespaces, and `tlshd` did not start there. The module now creates the `tlshd` `SecurityPolicyException` together with the DaemonSet. Without the `SecurityPolicyException` API in the cluster, the module installs as before."
+  - "An update of `tlshd` now reaches every node. Before, one node whose kernel does not support the TLS handshake was enough to stop the update: `tlshd` never becomes ready there, and the other nodes kept the old Pods. Now the `tlshd` Pods of all nodes are replaced at once. Open connections keep working. As before, a TLS connection that is opened while `tlshd` restarts on its node fails."
+  - "`status.publicURL` of a `DataExport` now appears only when the address works. Before, a download started right after the address appeared could fail with `503`, because the Ingress controller had not picked up the new Ingress yet. If the controller cannot check the address, it publishes it after 30 seconds, and the message of the `Ready` condition names the reason."
+  - "The public address of a `DataExport` no longer stays behind when the volume cannot be returned to the user. The Service and the Ingress are now deleted first; before, they were kept and answered `503`."
+  - "A `DataExport` of a `PersistentVolumeClaim` that another `DataExport` is serving now reports the `PVConflict` reason and the name of that export. Before, it reported `ValidationFailed` because of the `Lost` state of the `PersistentVolumeClaim`."
+  - "A VolumeSnapshot of a volume whose StorageClass is managed by a Deckhouse module can name any VolumeSnapshotClass of the same CSI driver, for example one with `deletionPolicy: Retain`. The webhook refused every class except the one in the `storage.deckhouse.io/volumesnapshotclass` annotation of the StorageClass. A class of another driver is still refused."
+  - "A `DataExport` of a `PersistentVolumeClaim` and a `DataImport` with the same name and namespace now work at the same time. Before, they used the same Deployment, Service, Ingress, and Secret and could overwrite or delete each other's objects. The public address of a new `DataImport` now contains `/import/` instead of `/pvc/`. A `DataImport` started before the update keeps its names and address. Before rolling the module back, wait for unfinished `DataImport` objects to end or delete them."
+
+security:
+  - "The `tlshd` container no longer runs privileged. It keeps one Linux capability, `NET_ADMIN`, which the kernel requires to hand a TLS handshake over, runs without privilege escalation and with the `RuntimeDefault` seccomp profile. The `tlshd` `SecurityPolicyException` allows `NET_ADMIN` instead of the privileged mode."
+
+upgrade_notes:
+  - "Before rolling the module back to an earlier version, wait for unfinished `DataImport` objects to end or delete them. Earlier versions also ignore `spec.storageClassName` of a `DataExport` and remove it from the objects they update."
+
+docs:
+  - "The `DataExport` documentation now says which targets need `spec.targetRef.group` and how to export a `VirtualDisk` that a virtual machine uses."
