@@ -1,0 +1,30 @@
+# The NSM status monitor: NFSv3 file locks need it to learn about reboots of the
+# server and to tell the server about a reboot of this node.
+#
+# Deliberately without a single Condition, see rpcbind.service.
+[Unit]
+Description=NFS status monitor for NFSv3 locking
+Requires=rpcbind.service
+After=network.target rpcbind.service
+
+[Service]
+# Not -F: in the foreground rpc.statd waits for sm-notify before it serves
+# anyone, for up to 15 minutes if one of the servers is unreachable.
+Type=forking
+PIDFile=/run/rpc.statd.pid
+BindReadOnlyPaths=/usr/share/nfsv3/etc:/etc
+# The hosts to notify after a reboot. sm-notify renames them from sm to sm.bak,
+# so the two must not be listed here: systemd would mount each one separately
+# and the rename would fail. /var/lib/nfs/state is left to the daemon: an empty
+# file is not a valid state counter.
+StateDirectory=nfs
+ExecStartPre=/bin/mkdir -p /var/lib/nfs/sm /var/lib/nfs/sm.bak
+ExecStart=/usr/bin/rpc.statd
+# sm-notify runs once per boot and goes on in the background. A restart of the
+# daemon must not kill it: nobody would send the remaining notifications.
+KillMode=process
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=node.target

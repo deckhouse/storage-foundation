@@ -1,0 +1,84 @@
+# rpcbind and rpc.statd as a Deckhouse Engine system extension, for the NFSv3
+# volumes of csi-nfs. On other nodes csi-nfs installs the two daemons itself
+# through a NodeGroupConfiguration; an Engine node does not run those, and its
+# /usr is read-only, so there they arrive as a signed sysext
+# (templates/engine-sysext/nfsv3-node-extension-request.yaml). The NFS client and
+# the lock manager are built into the Engine kernel.
+#
+# The binaries are the prebuilt packages csi-nfs installs on other nodes. The
+# paths they read in /etc are compiled in and missing on an Engine root, so the
+# units mount /usr/share/nfsv3/etc over /etc for the two daemons only.
+#
+# The binaries go to /usr/bin, not /usr/sbin: on an Engine root /usr/sbin is a
+# symlink to bin, and a real directory in the extension would hide it.
+{{- $name := "nfsv3" }}
+---
+{{ include "engine sysext final image" (list $ $name) }}
+---
+image: {{ $.ModuleNamePrefix }}{{ $.ImageName }}-artifact
+from: {{ index $.Images "builder/distroless" }}
+final: false
+git:
+- add: {{ $.ImagePath }}/sysext
+  to: /sysext-files
+  stageDependencies:
+    install:
+    - '**/*'
+{{- include "engine sysext sign secrets" $ }}
+shell:
+  beforeInstall:
+  - pm install rpcbind nfs-utils libtirpc
+  # Packing and signing the image, and ldd for the closure check.
+  - pm install coreutils findutils grep ldd erofs-utils cryptsetup systemd openssl curl jq
+  install:
+  - mkdir -p /sysext/usr/bin /sysext/usr/lib/systemd/system /sysext/usr/lib/extension-release.d /sysext/usr/share/nfsv3
+  - |
+    set -eu
+    for tool in rpcbind rpc.statd sm-notify; do
+      src=""
+      for dir in /usr/sbin /sbin /usr/bin /bin; do
+        if [ -x "${dir}/${tool}" ]; then src="${dir}/${tool}"; break; fi
+      done
+      if [ -z "${src}" ]; then
+        echo "FATAL - the build image carries no ${tool}" >&2
+        exit 1
+      fi
+      cp -fL "${src}" "/sysext/usr/bin/${tool}"
+      chmod 0755 "/sysext/usr/bin/${tool}"
+    done
+  # The paths compiled into the binaries are the ones the node has to provide, so
+  # check them here rather than on the node. csi-nfs waits for the socket, and
+  # rpc.statd runs sm-notify by its absolute path; on an Engine root all four
+  # directories are the same /usr/bin.
+  - |
+    set -eu
+    sock="$(grep -aoE '/(var/)?run/rpcbind\.sock' /sysext/usr/bin/rpcbind | head -n 1 || true)"
+    if [ "${sock}" != /run/rpcbind.sock ]; then
+      echo "FATAL - rpcbind opens its socket at '${sock}', not at /run/rpcbind.sock" >&2
+      exit 1
+    fi
+    notify="$(grep -aoE '/[A-Za-z0-9_/]*/sm-notify' /sysext/usr/bin/rpc.statd | head -n 1 || true)"
+    case "${notify}" in
+      /usr/sbin/sm-notify|/sbin/sm-notify|/usr/bin/sm-notify|/bin/sm-notify) ;;
+      *) echo "FATAL - rpc.statd runs sm-notify at '${notify}', a path the extension does not provide" >&2; exit 1 ;;
+    esac
+  # Shared libraries of the packages that the Engine root does not carry, if the
+  # binaries are linked against them. The closure check below catches the rest.
+  - |
+    set -eu
+    for lib in libtirpc.so.3 libgssapi_krb5.so.2 libkrb5.so.3 libk5crypto.so.3 libkrb5support.so.0 libcom_err.so.3 libkeyutils.so.1 libcap.so.2; do
+      if ldd /sysext/usr/bin/* 2>/dev/null | grep -qF "${lib}"; then
+        cp -fL "/usr/lib/${lib}" "/sysext/usr/lib/${lib}"
+      fi
+    done
+  - cp -r /sysext-files/etc /sysext/usr/share/nfsv3/etc
+  # The node agent writes both files to /run/etc; the node's own /etc has the same links.
+  - ln -s /run/etc/hosts /sysext/usr/share/nfsv3/etc/hosts
+  - ln -s /run/etc/resolv.conf /sysext/usr/share/nfsv3/etc/resolv.conf
+  - chmod -R u=rwX,go=rX /sysext/usr/share/nfsv3
+  - install -m 0644 /sysext-files/rpcbind.service /sysext/usr/lib/systemd/system/rpcbind.service
+  - install -m 0644 /sysext-files/rpc-statd.service /sysext/usr/lib/systemd/system/rpc-statd.service
+  - install -m 0644 /sysext-files/extension-release.{{ $name }} /sysext/usr/lib/extension-release.d/extension-release.{{ $name }}
+{{- include "engine sysext closure check" $name }}
+{{- include "engine sysext pack" $name }}
+{{- include "engine sysext sign" $name }}

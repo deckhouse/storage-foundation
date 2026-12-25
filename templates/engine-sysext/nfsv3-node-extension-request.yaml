@@ -1,0 +1,29 @@
+{{- /*
+  rpcbind and rpc.statd for the NFSv3 volumes of csi-nfs on Deckhouse Engine
+  nodes, built in images/nfsv3-sysext.
+
+  csi-nfs decides which nodes need them: with v3support enabled it labels its
+  nodes with storage.deckhouse.io/csi-nfs-v3. A node without the label gets no
+  portmapper, which listens on port 111. Nodes of other operating systems carry
+  the label too, but install no system extensions, so nothing changes for them.
+*/ -}}
+{{- if .Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/NodeExtensionRequest" }}
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: NodeExtensionRequest
+metadata:
+  name: {{ $.Chart.Name }}-nfsv3
+  {{- include "helm_lib_module_labels" (list $ (dict "app" "nfsv3")) | nindent 2 }}
+spec:
+  extension:
+    kind: SystemExtension
+    name: nfsv3
+    digest: {{ include "helm_lib_module_image_digest" (list $ "nfsv3Sysext") }}
+    {{- with dig "registry" "base" "" $.Values.storageFoundation }}
+    repository: {{ . }}
+    {{- end }}
+    path: {{ $.Chart.Name }}
+  nodeSelector:
+    matchLabels:
+      storage.deckhouse.io/csi-nfs-v3: ""
+{{- end }}

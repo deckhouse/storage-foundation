@@ -1,0 +1,27 @@
+# The RPC portmapper. An NFSv3 mount needs it on the node: the kernel registers
+# its lock manager there, and csi-nfs waits for its socket, /run/rpcbind.sock.
+#
+# Deliberately without a single Condition. The node agent starts every unit it
+# finds in an extension and treats a unit that systemd skipped over an unmet
+# condition as pending, which holds the node's configuration rollout back.
+[Unit]
+Description=RPC portmapper
+After=network.target
+
+[Service]
+Type=simple
+# libtirpc reads /etc/netconfig and rpcbind looks its own port up in
+# /etc/services. The Engine root has neither, and its /etc is read-only, so the
+# daemon sees the /etc of the extension instead of the node's.
+BindReadOnlyPaths=/usr/share/nfsv3/etc:/etc
+# -w keeps the registrations over a restart: the kernel registers its lock
+# manager once and does not repeat it.
+ExecStart=/usr/bin/rpcbind -f -w
+# rpc.statd exits when it cannot register, so the unit counts as started only
+# when the socket is there.
+ExecStartPost=/bin/sh -c 'i=0; until [ -S /run/rpcbind.sock ]; do i=$((i+1)); [ $i -le 30 ] || exit 1; sleep 1; done'
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=node.target
