@@ -290,10 +290,10 @@ index 6ef3c9f..617f978 100644
  golang.org/x/xerrors v0.0.0-20191204190536-9bdfabe68543/go.mod h1:I/5z698sn9Ka8TeJc9MKroUUfqBBauWjQqLJ2OPfmY0=
 diff --git a/pkg/controller/vrr_handler.go b/pkg/controller/vrr_handler.go
 new file mode 100644
-index 0000000..8d9cfd6
+index 0000000..2d48859
 --- /dev/null
 +++ b/pkg/controller/vrr_handler.go
-@@ -0,0 +1,1278 @@
+@@ -0,0 +1,1305 @@
 +/*
 +Copyright 2025 Flant JSC
 +
@@ -325,6 +325,7 @@ index 0000000..8d9cfd6
 +	"github.com/container-storage-interface/spec/lib/go/csi"
 +	"github.com/kubernetes-csi/csi-lib-utils/accessmodes"
 +	"github.com/kubernetes-csi/csi-lib-utils/rpc"
++	crdv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 +	snapclientset "github.com/kubernetes-csi/external-snapshotter/client/v8/clientset/versioned"
 +	v1 "k8s.io/api/core/v1"
 +	storagev1 "k8s.io/api/storage/v1"
@@ -680,14 +681,18 @@ index 0000000..8d9cfd6
 +		return fmt.Errorf("failed to get VolumeSnapshotContent %s: %w", vrr.Spec.SourceRef.Name, err)
 +	}
 +
-+	if vsc.ObjectMeta.DeletionTimestamp != nil {
-+		return fmt.Errorf("VolumeSnapshotContent %s is currently being deleted", vsc.Name)
-+	}
-+
 +	if !vrrSourceVerified(vrr) {
 +		klog.V(2).Infof("VRR %s/%s: VolumeSnapshotContent %s is not verified for namespace %s, waiting for the controller",
 +			vrr.Namespace, vrr.Name, vsc.Name, vrr.Namespace)
 +		return nil
++	}
++
++	if vsc.DeletionTimestamp != nil {
++		if !snapshotOutlivesDeletion(vsc) {
++			return fmt.Errorf("VolumeSnapshotContent %s is currently being deleted", vsc.Name)
++		}
++		klog.V(2).Infof("VRR %s/%s: VolumeSnapshotContent %s is being deleted, but its snapshot still exists, continuing the restore",
++			vrr.Namespace, vrr.Name, vsc.Name)
 +	}
 +
 +	if vsc.Status == nil || vsc.Status.ReadyToUse == nil || !*vsc.Status.ReadyToUse {
@@ -889,14 +894,17 @@ index 0000000..8d9cfd6
 +		return fmt.Errorf("failed to get PersistentVolume %s: %w", vrr.Spec.SourceRef.Name, err)
 +	}
 +
-+	if sourcePV.ObjectMeta.DeletionTimestamp != nil {
-+		return fmt.Errorf("PersistentVolume %s is currently being deleted", sourcePV.Name)
-+	}
-+
 +	if !vrrSourceVerified(vrr) {
 +		klog.V(2).Infof("VRR %s/%s: PersistentVolume %s is not verified for namespace %s, waiting for the controller",
 +			vrr.Namespace, vrr.Name, sourcePV.Name, vrr.Namespace)
 +		return nil
++	}
++	if sourcePV.DeletionTimestamp != nil {
++		if !volumeOutlivesDeletion(sourcePV) {
++			return fmt.Errorf("PersistentVolume %s is currently being deleted", sourcePV.Name)
++		}
++		klog.V(2).Infof("VRR %s/%s: PersistentVolume %s is being deleted, but its volume still exists, continuing the restore",
++			vrr.Namespace, vrr.Name, sourcePV.Name)
 +	}
 +	if sourcePV.Spec.CSI == nil {
 +		return fmt.Errorf("PersistentVolume %s does not have CSI source", sourcePV.Name)
@@ -1564,6 +1572,25 @@ index 0000000..8d9cfd6
 +func vrrSourceVerified(vrr *storagev1alpha1.VolumeRestoreRequest) bool {
 +	cond := meta.FindStatusCondition(vrr.Status.Conditions, storagev1alpha1.ConditionTypeSourceVerified)
 +	return cond != nil && cond.Status == metav1.ConditionTrue && cond.ObservedGeneration == vrr.Generation
++}
++
++// vscBoundFinalizer is set by external-snapshotter. The csi-snapshotter sidecar removes it only after
++// DeleteSnapshot has succeeded, and clears the snapshot handle in the status before that.
++const vscBoundFinalizer = "snapshot.storage.kubernetes.io/volumesnapshotcontent-bound-protection"
++
++// snapshotOutlivesDeletion reports whether the snapshot of a VolumeSnapshotContent that is being deleted is
++// still in the storage: either nothing deletes it, or its deletion has not succeeded yet. The driver may be
++// deleting it right now; then CreateVolume fails and is retried until the content is gone.
++func snapshotOutlivesDeletion(vsc *crdv1.VolumeSnapshotContent) bool {
++	return vsc.Spec.DeletionPolicy == crdv1.VolumeSnapshotContentRetain ||
++		(checkFinalizer(vsc, vscBoundFinalizer) && vsc.Status != nil && vsc.Status.SnapshotHandle != nil)
++}
++
++// volumeOutlivesDeletion reports whether the volume of a PersistentVolume that is being deleted is still in the
++// storage: its policy is Retain, or a claim still holds it, as a volume is deleted only once it is Released.
++// The finalizer of external-provisioner proves nothing, because it is removed after the volume has been deleted.
++func volumeOutlivesDeletion(pv *v1.PersistentVolume) bool {
++	return pv.Spec.PersistentVolumeReclaimPolicy == v1.PersistentVolumeReclaimRetain || pv.Status.Phase == v1.VolumeBound
 +}
 +
 +// isTerminalVRR reports whether the VRR is in a terminal state (Ready=True or Ready=False).
@@ -4205,5 +4232,136 @@ index 0000000..8ca0f09
 +	env.assertPolicy(v1.PersistentVolumeReclaimDelete)
 +	if kept := env.keptEvents(); len(kept) != 0 {
 +		t.Errorf("unexpected events %q", kept)
++	}
++}
+diff --git a/pkg/controller/vrr_source_deleting_test.go b/pkg/controller/vrr_source_deleting_test.go
+new file mode 100644
+index 0000000..3cff974
+--- /dev/null
++++ b/pkg/controller/vrr_source_deleting_test.go
+@@ -0,0 +1,125 @@
++/*
++Copyright 2026 Flant JSC
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package controller
++
++import (
++	"context"
++	"errors"
++	"strings"
++	"testing"
++	"time"
++
++	crdv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
++	snapfake "github.com/kubernetes-csi/external-snapshotter/client/v8/clientset/versioned/fake"
++	v1 "k8s.io/api/core/v1"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++)
++
++// TestReconcile_SourceBeingDeleted deletes the source between two attempts: CreateVolume of the first one has
++// not finished, and the second one must reach the driver only while the data is still in the storage.
++func TestReconcile_SourceBeingDeleted(t *testing.T) {
++	deletion := metav1.NewTime(time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC))
++	const foreignFinalizer = "example.com/hold"
++
++	vsc := func(change func(*crdv1.VolumeSnapshotContent)) *crdv1.VolumeSnapshotContent {
++		content := readyVSC("source", vrrTestSnapshotHandle)
++		content.DeletionTimestamp = &deletion
++		content.Finalizers = []string{vscBoundFinalizer}
++		content.Spec.DeletionPolicy = crdv1.VolumeSnapshotContentDelete
++		if change != nil {
++			change(content)
++		}
++		return content
++	}
++	pv := func(policy v1.PersistentVolumeReclaimPolicy, phase v1.PersistentVolumePhase, finalizer string) *v1.PersistentVolume {
++		volume := csiPV("source", vrrTestVolumeHandle)
++		volume.DeletionTimestamp = &deletion
++		volume.Finalizers = []string{finalizer}
++		volume.Spec.PersistentVolumeReclaimPolicy = policy
++		volume.Status.Phase = phase
++		return volume
++	}
++
++	tests := map[string]struct {
++		vsc      *crdv1.VolumeSnapshotContent
++		pv       *v1.PersistentVolume
++		restored bool
++	}{
++		"snapshot is not deleted yet": {vsc: vsc(nil), restored: true},
++		"snapshot is retained": {vsc: vsc(func(c *crdv1.VolumeSnapshotContent) {
++			c.Finalizers = []string{foreignFinalizer}
++			c.Spec.DeletionPolicy = crdv1.VolumeSnapshotContentRetain
++		}), restored: true},
++		"snapshot is retained, its handle is in the spec": {vsc: vsc(func(c *crdv1.VolumeSnapshotContent) {
++			c.Finalizers = []string{foreignFinalizer}
++			c.Spec.DeletionPolicy = crdv1.VolumeSnapshotContentRetain
++			c.Status.SnapshotHandle = nil
++			c.Spec.Source.SnapshotHandle = stringPtr(vrrTestSnapshotHandle)
++		}), restored: true},
++		"snapshot may be deleted already": {vsc: vsc(func(c *crdv1.VolumeSnapshotContent) {
++			c.Finalizers = []string{foreignFinalizer}
++		})},
++		"snapshot is deleted, its handle is cleared": {vsc: vsc(func(c *crdv1.VolumeSnapshotContent) {
++			c.Status.SnapshotHandle = nil
++			c.Spec.Source.SnapshotHandle = stringPtr(vrrTestSnapshotHandle)
++		})},
++
++		"volume is held by its claim": {pv: pv(v1.PersistentVolumeReclaimDelete, v1.VolumeBound, "kubernetes.io/pv-protection"), restored: true},
++		"volume is retained":          {pv: pv(v1.PersistentVolumeReclaimRetain, v1.VolumeReleased, foreignFinalizer), restored: true},
++		"volume may be deleted already": {
++			pv: pv(v1.PersistentVolumeReclaimDelete, v1.VolumeReleased, "external-provisioner.volume.kubernetes.io/finalizer"),
++		},
++	}
++	for name, tt := range tests {
++		t.Run(name, func(t *testing.T) {
++			kind := "PersistentVolume"
++			if tt.vsc != nil {
++				kind = "VolumeSnapshotContent"
++			}
++			env := newKeptTestEnv(t, kind)
++			env.onCreate = func() error { return errors.New("the volume is still being copied") }
++			if err := env.reconcile(); err == nil || env.creates != 1 {
++				t.Fatalf("the first attempt must reach the driver and fail, got err=%v creates=%d", err, env.creates)
++			}
++
++			env.onCreate = nil
++			if tt.vsc != nil {
++				env.executor.snapshotClient = snapfake.NewSimpleClientset(tt.vsc)
++			} else {
++				if _, err := env.kube.CoreV1().PersistentVolumes().Update(context.Background(), tt.pv, metav1.UpdateOptions{}); err != nil {
++					t.Fatal(err)
++				}
++			}
++			err := env.reconcile()
++
++			if tt.restored {
++				if err != nil {
++					t.Fatalf("the restore must continue: %v", err)
++				}
++				assertPVCBoundTo(t, env.kube, env.pvName)
++				return
++			}
++			if err == nil || !strings.Contains(err.Error(), "is currently being deleted") {
++				t.Fatalf("the restore must be refused, got: %v", err)
++			}
++			if env.creates != 1 {
++				t.Fatalf("CreateVolume must not be called for data that may be gone, got %d calls", env.creates)
++			}
++			assertNoPVC(t, env.kube)
++		})
 +	}
 +}

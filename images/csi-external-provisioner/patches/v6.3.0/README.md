@@ -158,6 +158,30 @@ that timed out is followed by the end of the request before the next attempt,
 or if the executor stops before reporting; and a request that ends between
 the last check and the creation of the claim still gets one.
 
+### Source that is being deleted
+
+A source with a `deletionTimestamp` used to be refused on every attempt. If
+the first `CreateVolume` did not finish (a long copy, a timeout) and the
+source was deleted meanwhile, the request never completed. Now the attempt
+continues while the data is still in the storage:
+
+- `VolumeSnapshotContent`: the policy is `Retain`, or it carries
+  `snapshot.storage.kubernetes.io/volumesnapshotcontent-bound-protection`
+  and `status.snapshotHandle`. The csi-snapshotter sidecar clears the handle
+  and then removes the finalizer, both only after `DeleteSnapshot` has
+  succeeded;
+- `PersistentVolume`: the policy is `Retain`, or the phase is `Bound`. The
+  finalizer of external-provisioner is no proof: it is removed after the
+  volume has been deleted.
+
+As in upstream and in `005`, a request made after the deletion started is
+restored too: only the data matters, not the order.
+
+The executor adds no finalizer of its own, so it does not keep the source. If
+the source goes away first, the storage-foundation controller fails the
+request with `NotFound`. The driver may be deleting the snapshot at the same
+moment; then `CreateVolume` fails and is retried.
+
 The executor **never writes VRR status** — that is owned by the
 storage-foundation VRR controller, which observes the bound target PVC
 and sets `Ready`. No `volumerestorerequests/status` RBAC is required for
@@ -167,7 +191,7 @@ Touches: `cmd/csi-provisioner/csi-provisioner.go` (wiring; executor
 workers are started only after the main informer factory cache — which
 backs the StorageClass lister the executor reads — has synced, so a
 freshly-started worker never sees an existing StorageClass as NotFound),
-`pkg/controller/vrr_handler.go` (+`_test.go`, executor), `go.mod` /
+`pkg/controller/vrr_handler.go` (+`vrr_*_test.go`, executor), `go.mod` /
 `go.sum` (api `replace`), and
 `deploy/kubernetes/rbac.yaml` (reference RBAC). It imports
 `github.com/deckhouse/storage-foundation/api/v1alpha1` (VRR/VCR API
