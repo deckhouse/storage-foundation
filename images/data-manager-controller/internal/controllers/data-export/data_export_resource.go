@@ -100,6 +100,9 @@ type pvRecoveryInfo struct {
 	OriginalReclaimPolicy corev1.PersistentVolumeReclaimPolicy
 }
 
+// annBindCompleted is set on a PVC by the PV controller of Kubernetes.
+const annBindCompleted = "pv.kubernetes.io/bind-completed"
+
 const (
 	DataExportInProgressKey        = "storage-foundation.deckhouse.io/data-export-in-progress"
 	DataExportRequestAnnotationKey = "storage-foundation.deckhouse.io/data-export-request"
@@ -987,7 +990,7 @@ func (r *DataexportReconciler) ensureExportPVReady(ctx context.Context, pv *core
 		if err := r.yieldPVHeldByAnotherDataExport(ctx, pv, exportPVC, dataExport); err != nil {
 			return err
 		}
-		if err := r.ensureUserPVCExportingAnnotationAndFinalizer(ctx, dataExport.Namespace, userPVCName); err != nil {
+		if err := r.ensureUserPVCExportingAnnotationAndFinalizer(ctx, dataExport.Namespace, userPVCName, pv); err != nil {
 			return err
 		}
 	}
@@ -1100,6 +1103,9 @@ func (r *DataexportReconciler) patchPVLabelAnnotationsClaimRef(ctx context.Conte
 	}
 
 	if mode == pvPatchRebind {
+		if claim := pv.Spec.ClaimRef; isClaimRefTo(claim, dataExport.Namespace, userPVCName) && claim.UID != "" {
+			updatedPv.Annotations[dev1alpha1.AnnotationUserPVCUIDKey] = string(claim.UID)
+		}
 		updatedPv.Spec.ClaimRef = &corev1.ObjectReference{
 			Namespace:       exportPVC.Namespace,
 			Name:            exportPVC.Name,
@@ -1235,7 +1241,9 @@ func (r *DataexportReconciler) handleInconsistentPV(ctx context.Context, pv *cor
 	return nil
 }
 
-func (r *DataexportReconciler) ensureUserPVCExportingAnnotationAndFinalizer(ctx context.Context, namespace, name string) error {
+// ensureUserPVCExportingAnnotationAndFinalizer marks the PVC the volume is taken from. A later PVC of the same name
+// is not marked, because nothing would remove the finalizer from it when the export ends.
+func (r *DataexportReconciler) ensureUserPVCExportingAnnotationAndFinalizer(ctx context.Context, namespace, name string, pv *corev1.PersistentVolume) error {
 	userPVC := &corev1.PersistentVolumeClaim{}
 
 	userPVCNamespacedName := types.NamespacedName{Namespace: namespace, Name: name}
@@ -1243,6 +1251,13 @@ func (r *DataexportReconciler) ensureUserPVCExportingAnnotationAndFinalizer(ctx 
 		err := r.Client.Get(ctx, userPVCNamespacedName, userPVC)
 		if err != nil {
 			return false, err
+		}
+
+		if !isOriginalUserPVC(userPVC, pv) {
+			if isPVTrackedByDataExport(pv) {
+				return true, nil
+			}
+			return false, fmt.Errorf("%w: PV %s does not belong to PVC %s", ErrPVCValidationFailed, pv.Name, userPVCNamespacedName)
 		}
 
 		// set annotation and finalizer
@@ -1493,12 +1508,18 @@ func (r *DataexportReconciler) clearDataExportProviding(ctx context.Context, dat
 		if err != nil {
 			return fmt.Errorf("failed to return PVC to user: %w", err)
 		}
+		if err := r.returnTrackedVolumes(ctx, dataExport.Namespace, dataExport.Name); err != nil {
+			return fmt.Errorf("failed to return the volume: %w", err)
+		}
 
 	case dev1alpha1.KindVirtualDiskShort:
 		logger.V(1).Info("Export target kind", "kind", generatedNames.TargetKindShort)
 		err := r.recoverUserVirtualDisk(ctx, dataExport)
 		if err != nil {
 			return fmt.Errorf("failed to clear virtual disk: %w", err)
+		}
+		if err := r.returnTrackedVolumes(ctx, dataExport.Namespace, dataExport.Name); err != nil {
+			return fmt.Errorf("failed to return the volume: %w", err)
 		}
 
 	case dev1alpha1.KindSnapshotShort:
@@ -1942,8 +1963,11 @@ func (r *DataexportReconciler) getExportPVCFromUserPVC(ctx context.Context, user
 // recoverUserPVC restores the PV binding back to the user's PVC after export cleanup.
 // pv may be nil when called from clearDataExportProviding (normal deletion flow),
 // in which case PV is fetched via userPVC.Spec.VolumeName.
-// pv is non-nil when called from removeOrphanResources, where it was already fetched
-// during the PV list scan.
+// pv is non-nil when the PV was found by its export metadata (returnTrackedVolumes, removeOrphanResources).
+// Only then is a PVC that no longer exists handled: see releaseVolumeOfDeletedPVC.
+//
+// The PVC and the PV are read past the cache, because what is restored here decides whether the volume is
+// deleted.
 func (r *DataexportReconciler) recoverUserPVC(ctx context.Context, userPVCNamespace, userPVCName, dataExportName string, pv *corev1.PersistentVolume) error {
 	r.userVolumeMu.Lock()
 	defer r.userVolumeMu.Unlock()
@@ -1952,9 +1976,12 @@ func (r *DataexportReconciler) recoverUserPVC(ctx context.Context, userPVCNamesp
 	userPVCKey := types.NamespacedName{Namespace: userPVCNamespace, Name: userPVCName}
 	logger.Info("Recovering user PVC", "pvc", userPVCKey)
 	userPVC := &corev1.PersistentVolumeClaim{}
-	err := r.Client.Get(ctx, userPVCKey, userPVC)
+	err := r.Reader.Get(ctx, userPVCKey, userPVC)
 	if err != nil {
 		if kubeerrors.IsNotFound(err) {
+			if pv != nil {
+				return r.releaseVolumeOfDeletedPVC(ctx, pv, userPVCKey, dataExportName)
+			}
 			logger.Info("User PVC not found, nothing to recover", "pvc", userPVCKey)
 			return nil // Nothing to recover, PVC does not exist
 		}
@@ -1973,7 +2000,7 @@ func (r *DataexportReconciler) recoverUserPVC(ctx context.Context, userPVCNamesp
 		}
 
 		pv = &corev1.PersistentVolume{}
-		err = r.Client.Get(ctx, types.NamespacedName{Name: pvName}, pv)
+		err = r.Reader.Get(ctx, types.NamespacedName{Name: pvName}, pv)
 		if kubeerrors.IsNotFound(err) {
 			logger.Info("PV of the user PVC no longer exists, nothing to recover", "pv", pvName, "pvc", userPVCKey)
 			return r.removeUserPVCExportingAnnotationsAndFinalizer(ctx, userPVC)
@@ -2014,11 +2041,16 @@ func (r *DataexportReconciler) recoverUserPVC(ctx context.Context, userPVCNamesp
 		return fmt.Errorf("inconsistent PV %s: %w", pv.Name, ErrInvalidOriginalReclaimPolicy)
 	}
 
-	// Check if PV is in working state
-	err = validateUserPVCInWorkingState(userPVC, pv)
-	if err != nil {
-		logger.Info("User PVC is not in working state. Attempting to recover...", "pvc", userPVCKey, "reason", err.Error())
-		// Patch PV to change ClaimRef to user PVC
+	if !isOriginalUserPVC(userPVC, pv) {
+		logger.Info("The PVC is not the one the volume was taken from, leaving it as it is", "pvc", userPVCKey, "pv", pv.Name)
+		return r.releaseVolumeOfDeletedPVC(ctx, pv, userPVCKey, dataExportName)
+	}
+
+	// The volume is bound to the PVC first and gets its reclaim policy only after that. Once the export PVC is
+	// gone, the PV may be Released, and external-provisioner deletes the volume of a Released PV with the policy
+	// Delete without looking for the PVC. Both patches carry the resourceVersion, so a PV that has become
+	// Released in between is a conflict.
+	if claim := pv.Spec.ClaimRef; !isClaimRefTo(claim, userPVC.Namespace, userPVC.Name) || claim.UID != userPVC.UID {
 		updatedPV := pv.DeepCopy()
 		updatedPV.Spec.ClaimRef = &corev1.ObjectReference{
 			Namespace:       userPVC.Namespace,
@@ -2026,16 +2058,29 @@ func (r *DataexportReconciler) recoverUserPVC(ctx context.Context, userPVCNamesp
 			UID:             userPVC.UID,
 			ResourceVersion: userPVC.ResourceVersion,
 		}
-
-		err = r.Client.Patch(ctx, updatedPV, client.MergeFromWithOptions(pv, client.MergeFromWithOptimisticLock{}))
-		if err != nil {
+		if err := r.Client.Patch(ctx, updatedPV, client.MergeFromWithOptions(pv, client.MergeFromWithOptimisticLock{})); err != nil {
 			return fmt.Errorf("recover user PVC: failed to patch user PV: %w", err)
 		}
-		logger.Info("User PVC recovered successfully", "pvc", userPVCKey)
+		logger.Info("PV returned to the user PVC", "pv", pv.Name, "pvc", userPVCKey)
+		pv = updatedPV
+	}
+	if pv.Status.Phase != corev1.VolumeBound {
+		return fmt.Errorf("PV %s is %q, waiting until Kubernetes binds it to PVC %s", pv.Name, pv.Status.Phase, userPVCKey)
+	}
 
-		// Update pv with the patched version (including new ResourceVersion from API server)
-		// so that restoreOriginalPVState below uses the correct ResourceVersion for optimistic locking.
-		pv = updatedPV.DeepCopy()
+	// The reclaim policy is restored before the finalizer is removed from the PVC. The PVC may already be
+	// deleted by its user, and then it disappears together with the finalizer: from that moment the policy
+	// decides what happens to the volume.
+	updatedPV := pv.DeepCopy()
+	needUpdate, err := restorePVReclaimPolicy(updatedPV)
+	if err != nil {
+		return err
+	}
+	if needUpdate {
+		err = r.Client.Patch(ctx, updatedPV, client.MergeFromWithOptions(pv, client.MergeFromWithOptimisticLock{}))
+		if err != nil {
+			return fmt.Errorf("recover user PVC: failed to restore the reclaim policy: %w", err)
+		}
 	}
 
 	// If we reach here, user PVC is in working state. TODO: check if user PVC not in lost state
@@ -2046,19 +2091,121 @@ func (r *DataexportReconciler) recoverUserPVC(ctx context.Context, userPVCNamesp
 
 	logger.Info("User PVC is in working state, ready to be used again", "pvc", userPVCKey)
 
-	// Remove annotations and labels from PV, and restore original reclaimPolicy.
+	// Remove annotations and labels from PV.
 	// NOTE: This is intentionally a separate PV patch from ClaimRef rebinding above.
 	// We cannot combine them because PV labels must be removed LAST:
 	// - If we remove labels in the first patch and finalizer removal fails,
 	//   we lose the ability to retry (no labels = no reconcile trigger).
 	// - We cannot remove finalizers before rebinding PV because that would
 	//   leave userPVC unprotected while PV is still bound to exportPVC.
-	if err := r.restoreOriginalPVState(ctx, pv); err != nil {
+	if err := r.removeExportMetadata(ctx, pv.Name, userPVCNamespace, dataExportName); err != nil {
 		return fmt.Errorf("failed to remove annotations/labels from PV: %w", err)
 	}
 
 	logger.Info("Successfully removed annotations and labels from PV", "pv", pv.GetName())
 	return nil
+}
+
+// removeExportMetadata ends the hold of the DataExport on the PV. The PV is read again on a conflict: the
+// controllers of Kubernetes update it as soon as it is bound to another PVC, and it may even be deleted by now.
+func (r *DataexportReconciler) removeExportMetadata(ctx context.Context, pvName, namespace, dataExportName string) error {
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		pv := &corev1.PersistentVolume{}
+		if err := r.Reader.Get(ctx, types.NamespacedName{Name: pvName}, pv); err != nil {
+			return err
+		}
+		if _, held := pvHeldByAnotherDataExport(pv, namespace, dataExportName); held || !isPVTrackedByDataExport(pv) {
+			return nil
+		}
+		return r.restoreOriginalPVState(ctx, pv)
+	})
+	return client.IgnoreNotFound(err)
+}
+
+// returnTrackedVolumes returns every volume that still carries the metadata of the DataExport. It finds what
+// recoverUserPVC cannot reach from the target: the PVC, or the VirtualDisk that names it, no longer exists.
+func (r *DataexportReconciler) returnTrackedVolumes(ctx context.Context, namespace, dataExportName string) error {
+	pvList := &corev1.PersistentVolumeList{}
+	if err := r.Reader.List(ctx, pvList, client.MatchingLabels{dev1alpha1.LabelPVDataExporter: "true"}); err != nil {
+		return fmt.Errorf("failed to list PVs of DataExport %s/%s: %w", namespace, dataExportName, err)
+	}
+	var errs []error
+	for i := range pvList.Items {
+		pv := &pvList.Items[i]
+		userPVCName := pv.Annotations[dev1alpha1.AnnotationUserPVCNameKey]
+		if pv.Annotations[dev1alpha1.AnnotationStorageManagerNamespaceKey] != namespace ||
+			pv.Annotations[dev1alpha1.AnnotationStorageManagerNameKey] != dataExportName || userPVCName == "" {
+			continue
+		}
+		errs = append(errs, r.recoverUserPVC(ctx, namespace, userPVCName, dataExportName, pv))
+	}
+	return errors.Join(errs...)
+}
+
+// releaseVolumeOfDeletedPVC finishes the export of a PVC that its user has deleted. The PV gets its reclaim
+// policy back, and with Delete the volume is deleted, as it would have been without the export. That cannot be
+// undone, so it requires proof that the volume belonged to a PVC that no longer exists: the UID recorded when
+// the volume was taken over. Without the proof the PV keeps Retain, and an administrator decides.
+//
+// The caller has checked past the cache that the PVC does not exist or is not the original one.
+func (r *DataexportReconciler) releaseVolumeOfDeletedPVC(ctx context.Context, pv *corev1.PersistentVolume, userPVC types.NamespacedName, dataExportName string) error {
+	logger := log.FromContext(ctx).WithValues("pv", pv.Name, "pvc", userPVC)
+
+	if pv.DeletionTimestamp != nil {
+		logger.Info("PV of the deleted PVC is being deleted, leaving it as it is")
+		return nil
+	}
+	info, err := parsePVRecoveryInfo(pv, userPVC.Namespace, dataExportName)
+	if err != nil {
+		logger.Error(err, "PV of the deleted PVC has inconsistent state, keeping its reclaim policy")
+		return r.handleInconsistentPV(ctx, pv)
+	}
+
+	updatedPV := pv.DeepCopy()
+	if info.OriginalReclaimPolicy != pv.Spec.PersistentVolumeReclaimPolicy {
+		uid := types.UID(pv.Annotations[dev1alpha1.AnnotationUserPVCUIDKey])
+		claim := pv.Spec.ClaimRef
+		returned := isClaimRefTo(claim, userPVC.Namespace, userPVC.Name) && claim.UID == uid
+		exported := isClaimRefTo(claim, r.Config.ControllerNamespace, ExportPVCNameForHash(info.TargetKindShort, info.HashSuffix))
+		if uid == "" || (!returned && !exported) {
+			logger.Info("Cannot prove that the volume belonged to the deleted PVC, keeping the PV with its data",
+				"reclaimPolicy", pv.Spec.PersistentVolumeReclaimPolicy, "originalReclaimPolicy", info.OriginalReclaimPolicy)
+			return nil
+		}
+		updatedPV.Spec.ClaimRef = &corev1.ObjectReference{Namespace: userPVC.Namespace, Name: userPVC.Name, UID: uid}
+		updatedPV.Spec.PersistentVolumeReclaimPolicy = info.OriginalReclaimPolicy
+	}
+	removePVExportMetadata(updatedPV)
+
+	logger.Info("The user PVC was deleted during the export, returning the PV to its original state",
+		"reclaimPolicy", updatedPV.Spec.PersistentVolumeReclaimPolicy)
+	err = r.Client.Patch(ctx, updatedPV, client.MergeFromWithOptions(pv, client.MergeFromWithOptimisticLock{}))
+	if client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("failed to release PV %s of the deleted PVC %s: %w", pv.Name, userPVC, err)
+	}
+	return nil
+}
+
+func isClaimRefTo(ref *corev1.ObjectReference, namespace, name string) bool {
+	return ref != nil && ref.Namespace == namespace && ref.Name == name
+}
+
+// isOriginalUserPVC reports whether the PVC is the one the exported PV was taken from, and not a later one of
+// the same name. An export started by an older version has no recorded UID; there the claimRef tells. While it
+// still points to the export PVC, the PVC must have been bound to this volume: anyone can name the volume in a
+// new PVC, but Kubernetes sets the annotation only after binding, and it could not bind a PVC to a volume held
+// by the export.
+//
+// The UID counts only while an export holds the PV: an older version does not remove it when it returns the volume,
+// and the volume may belong to another PVC by now.
+func isOriginalUserPVC(pvc *corev1.PersistentVolumeClaim, pv *corev1.PersistentVolume) bool {
+	if uid := pv.Annotations[dev1alpha1.AnnotationUserPVCUIDKey]; uid != "" && isPVTrackedByDataExport(pv) {
+		return string(pvc.UID) == uid
+	}
+	if ref := pv.Spec.ClaimRef; isClaimRefTo(ref, pvc.Namespace, pvc.Name) && ref.UID != "" {
+		return pvc.UID == ref.UID
+	}
+	return pvc.Spec.VolumeName == pv.Name && pvc.Annotations[annBindCompleted] == "yes"
 }
 
 func (r *DataexportReconciler) getExportPVCFromUserVirtualDisk(ctx context.Context, dataExport *dev1alpha1.DataExport, generatedNames Names) (*corev1.PersistentVolumeClaim, *corev1.PersistentVolume, string, error) {
@@ -2300,6 +2447,7 @@ func removePVExportMetadata(updatePV *corev1.PersistentVolume) bool {
 	keysToRemove := []string{
 		dev1alpha1.AnnotationUserPVCNamespaceKey,
 		dev1alpha1.AnnotationUserPVCNameKey,
+		dev1alpha1.AnnotationUserPVCUIDKey,
 		dev1alpha1.AnnotationStorageManagerNamespaceKey,
 		dev1alpha1.AnnotationStorageManagerNameKey,
 		dev1alpha1.AnnotationPVTargetKindShortKey,
@@ -2373,7 +2521,7 @@ func (r *DataexportReconciler) removeOrphanResources(ctx context.Context, dataEx
 	// List PVs with data-exporter label. The cache now contains all PVs (no label filter),
 	// so we must use MatchingLabels to filter only PVs managed by DataExport.
 	pvList := &corev1.PersistentVolumeList{}
-	if err := r.Client.List(ctx, pvList, client.MatchingLabels{dev1alpha1.LabelPVDataExporter: "true"}); err != nil {
+	if err := r.Reader.List(ctx, pvList, client.MatchingLabels{dev1alpha1.LabelPVDataExporter: "true"}); err != nil {
 		return fmt.Errorf("failed to list PVs for orphan cleanup: %w", err)
 	}
 
@@ -2414,9 +2562,6 @@ func (r *DataexportReconciler) removeOrphanResources(ctx context.Context, dataEx
 		if err := r.recoverOrphanedUserPVC(ctx, pv, pvInfo.UserPVCNamespace, pvInfo.UserPVCName, dataExportName); err != nil {
 			return fmt.Errorf("failed to recover user PVC: %w", err)
 		}
-
-		// One DataExport operates on exactly one PV, so we stop after finding the matching one
-		break
 	}
 
 	logger.Info("Cleanup of orphaned resources complete")

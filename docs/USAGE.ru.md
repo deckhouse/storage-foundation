@@ -837,6 +837,44 @@ VolumeSnapshot этого PVC.
 Завершите первый экспорт и дождитесь освобождения тома, прежде чем создавать другой. Для обращения к опубликованному
 экспорту используйте `status.publicURL` именно созданного вами DataExport.
 
+### После экспорта удалённого PVC остался PersistentVolume
+
+Если удалить PVC во время экспорта, он остаётся в состоянии `Terminating`, пока существует DataExport. После удаления
+DataExport исчезает и PVC, а PersistentVolume возвращается к исходной политике: при `Delete` том удаляется вместе с
+данными, при `Retain` сохраняется.
+
+Версии модуля до 1.3 включительно могли оставить такой PersistentVolume в состоянии `Released` с политикой `Retain`.
+Модуль не удаляет такие тома автоматически. PersistentVolume также сохраняется, если модуль не может подтвердить, что том
+принадлежал именно удалённому PVC. Найти и удалить такой том может администратор кластера:
+
+1. Выведите список PersistentVolume, помеченных экспортом:
+
+   ```bash
+   d8 k get pv -l storage-foundation.deckhouse.io/data-exporter=true
+   ```
+
+1. Для каждого PersistentVolume в состоянии `Released` посмотрите аннотации и `spec.claimRef`:
+
+   ```bash
+   d8 k get pv <PV_NAME> -o yaml
+   ```
+
+   Исходный PVC указан в аннотациях `storage-foundation.deckhouse.io/original-pvc-namespace` и
+   `storage-foundation.deckhouse.io/original-pvc-name`, исходная политика — в
+   `storage-foundation.deckhouse.io/original-reclaim-policy`, а DataExport — в
+   `storage-foundation.deckhouse.io/storage-manager-namespace` и
+   `storage-foundation.deckhouse.io/storage-manager-name`.
+
+1. Убедитесь, что этого DataExport больше нет, исходный PVC удалён, а данные никому не нужны. Если PVC с таким именем
+   существует, сравните `metadata.uid` PVC с `spec.claimRef.uid` и проверьте, что `spec.volumeName` PVC указывает на
+   другой том.
+
+1. Верните политику `Delete`. Том будет удалён вместе с данными, отменить это нельзя:
+
+   ```bash
+   d8 k patch pv <PV_NAME> -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
+   ```
+
 ### Импорт не начинается из-за ограничений ResourceQuota
 
 Если квота превышена, API-сервер может отклонить создание PVC с `403 Forbidden` и сообщением `exceeded quota`. В этом

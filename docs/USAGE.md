@@ -834,6 +834,44 @@ owned by another export: a DataExport of this module, named in the message
 Finish the first export and allow the volume to be released before starting another one. Use `status.publicURL` from
 your own DataExport for a published export.
 
+### A PersistentVolume is left after exporting a deleted PVC
+
+A PVC deleted during an export stays in `Terminating` as long as the DataExport exists. When the DataExport is deleted,
+the PVC disappears as well, and the PersistentVolume returns to its original policy: with `Delete`, the volume is deleted
+together with its data; with `Retain`, it is kept.
+
+Versions of the module up to 1.3 could leave such a PersistentVolume in `Released` with the `Retain` policy. The module
+does not delete these volumes automatically. A PersistentVolume is also kept when the module cannot confirm that the
+volume belonged to the deleted PVC. A cluster administrator can find and delete such a volume:
+
+1. List the PersistentVolumes marked by an export:
+
+   ```bash
+   d8 k get pv -l storage-foundation.deckhouse.io/data-exporter=true
+   ```
+
+1. For every PersistentVolume in `Released`, inspect the annotations and `spec.claimRef`:
+
+   ```bash
+   d8 k get pv <PV_NAME> -o yaml
+   ```
+
+   The original PVC is named in the `storage-foundation.deckhouse.io/original-pvc-namespace` and
+   `storage-foundation.deckhouse.io/original-pvc-name` annotations, the original policy in
+   `storage-foundation.deckhouse.io/original-reclaim-policy`, and the DataExport in
+   `storage-foundation.deckhouse.io/storage-manager-namespace` and
+   `storage-foundation.deckhouse.io/storage-manager-name`.
+
+1. Make sure that this DataExport no longer exists, the original PVC is deleted, and nobody needs the data. If a PVC with
+   this name exists, compare its `metadata.uid` with `spec.claimRef.uid` and check that its `spec.volumeName` names
+   another volume.
+
+1. Set the policy back to `Delete`. The volume is deleted together with its data, and this cannot be undone:
+
+   ```bash
+   d8 k patch pv <PV_NAME> -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
+   ```
+
 ### Import does not start because of ResourceQuota limits
 
 If the quota is exceeded, the API server may refuse creation of the PVC with `403 Forbidden` and an `exceeded quota`

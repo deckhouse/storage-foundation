@@ -1190,6 +1190,7 @@ func TestRecoverOrphanedUserPVC_PVCTarget(t *testing.T) {
 			ResourceVersion: "1",
 			Annotations: map[string]string{
 				DataExportInProgressKey: "true",
+				annBindCompleted:        "yes",
 			},
 			Finalizers: []string{dev1alpha1.StorageManagerFinalizerName},
 		},
@@ -1217,6 +1218,7 @@ func TestRecoverOrphanedUserPVC_PVCTarget(t *testing.T) {
 				UID:       "export-pvc-uid",
 			},
 		},
+		Status: corev1.PersistentVolumeStatus{Phase: corev1.VolumeBound},
 	}
 
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pv, userPVC).Build()

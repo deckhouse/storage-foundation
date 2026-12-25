@@ -18,6 +18,7 @@ package dataexport
 
 import (
 	"context"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -76,6 +77,7 @@ func sharedUserPVC(volumeName string) *corev1.PersistentVolumeClaim {
 	}
 	if volumeName != "" {
 		pvc.Status.Phase = corev1.ClaimBound
+		pvc.Annotations[annBindCompleted] = "yes"
 	}
 	return pvc
 }
@@ -84,6 +86,7 @@ func sharedUserPVC(volumeName string) *corev1.PersistentVolumeClaim {
 func freeSharedPV() *corev1.PersistentVolume {
 	pv := createTestPV(sharedPVName, nil, nil)
 	pv.Spec.ClaimRef = &corev1.ObjectReference{Namespace: dataExportNamespace, Name: testUserPVCName, UID: "user-pvc-uid"}
+	pv.Status.Phase = corev1.VolumeBound
 	return pv
 }
 
@@ -134,7 +137,9 @@ func getSharedVolume(t *testing.T, r *DataexportReconciler) (*corev1.PersistentV
 func assertUserPVCReleased(t *testing.T, pvc *corev1.PersistentVolumeClaim) {
 	t.Helper()
 	assert.NotContains(t, pvc.Finalizers, dev1alpha1.StorageManagerFinalizerName)
-	assert.Equal(t, map[string]string{"example.com/keep": "true"}, pvc.Annotations)
+	annotations := maps.Clone(pvc.Annotations)
+	delete(annotations, annBindCompleted)
+	assert.Equal(t, map[string]string{"example.com/keep": "true"}, annotations)
 }
 
 func assertVolumeReturned(t *testing.T, r *DataexportReconciler) {

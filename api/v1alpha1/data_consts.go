@@ -63,6 +63,10 @@ const (
 	// AnnotationUserPVCNameKey is a PV annotation that stores the original user PVC name.
 	// Used together with AnnotationUserPVCNamespaceKey to restore PV binding after export.
 	AnnotationUserPVCNameKey = "storage-foundation.deckhouse.io/original-pvc-name"
+	// AnnotationUserPVCUIDKey is a PV annotation that stores the UID of the original user PVC. It tells that
+	// PVC from a later one of the same name, and without it the reclaim policy of a volume whose PVC is gone
+	// is not restored, because that could delete the volume.
+	AnnotationUserPVCUIDKey = "storage-foundation.deckhouse.io/original-pvc-uid"
 
 	// AnnotationPVTargetKindShortKey is a PV annotation that stores the target kind short name (pvc/vd/vs/vdsnapshot).
 	// Used to reconstruct deployment and exportPVC names during orphan cleanup when DataExport is already deleted.
