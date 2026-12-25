@@ -1,3 +1,6 @@
 date: "2026-xx-xx"
 summary: ""
 highlights: []
+
+fixes:
+  - "A `DataExport` created right after an earlier one with the same name was deleted no longer hangs in `Pending`. It could take over the temporary objects of the earlier export while they were being deleted, for example during two `d8 data export download --cleanup` runs in a row. Now it waits until they are gone."

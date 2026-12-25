@@ -77,6 +77,10 @@ type DataexportReconciler struct {
 // update retry, so the reconcile is retried promptly without escalating to an error backoff.
 const dataExportRequeueInterval = 10 * time.Second
 
+// previousExportRequeueInterval is the delay before looking again whether the objects of the previous
+// export are gone. It is short because clients wait only a few minutes for the export to become Ready.
+const previousExportRequeueInterval = 2 * time.Second
+
 // now returns the reconciler clock, defaulting to metav1.Now when unset.
 func (r *DataexportReconciler) now() metav1.Time {
 	if r.Now != nil {
@@ -141,6 +145,9 @@ var (
 	// turns it into a terminal phase=Failed and stops requeueing. Transient errors (API/get failures) are
 	// NOT wrapped and keep the object retryable (a permanently-pending export is legal, never GC'd).
 	ErrTerminal = errors.New("terminal")
+	// errPreviousExportTerminating marks an object left by a previous DataExport with the same generated
+	// names that is still being deleted. It will be gone in a moment, so the export only has to wait.
+	errPreviousExportTerminating = errors.New("an object of the previous export is still being deleted")
 )
 
 const readyMessage = "Server is ready and export started"
@@ -371,6 +378,17 @@ func (r *DataexportReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				})
 				return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 			}
+			if errors.Is(err, errPreviousExportTerminating) {
+				logger.Info("Waiting for the previous export to be cleaned up", "reason", err.Error())
+				meta.SetStatusCondition(&dataExport.Status.Conditions, metav1.Condition{
+					Type:               string(ConditionReady),
+					Status:             metav1.ConditionFalse,
+					Reason:             string(ReasonPending),
+					Message:            err.Error(),
+					ObservedGeneration: dataExport.Generation,
+				})
+				return ctrl.Result{RequeueAfter: previousExportRequeueInterval}, nil
+			}
 			var diskErr *virtualDiskNotReadyError
 			if errors.As(err, &diskErr) {
 				// The disk is released by the user, not by us, so poll at a fixed pace: an error backoff grows
@@ -568,7 +586,12 @@ func (r *DataexportReconciler) implementDataExportProviding(ctx context.Context,
 	var pv *corev1.PersistentVolume
 	var userPVCName string
 
-	var err error
+	// Goes before anything is taken from the user: the volume must not wait for the previous export to stop.
+	err := r.checkPreviousDeploymentGone(ctx, generatedNames.DeployName)
+	if err != nil {
+		return err
+	}
+
 	exportPVC, err = r.validateExportPVC(ctx, dataExport, generatedNames.ExportPVCName)
 	if err != nil {
 		return err
@@ -929,7 +952,7 @@ func (r *DataexportReconciler) ensureExportPVReady(ctx context.Context, pv *core
 		// completed. Re-read the claim rather than trusting the copy the caller carries, which predates
 		// the binding.
 		refreshed := &corev1.PersistentVolumeClaim{}
-		if err := r.Client.Get(ctx, client.ObjectKeyFromObject(exportPVC), refreshed); err != nil {
+		if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(exportPVC), refreshed); err != nil {
 			return fmt.Errorf("failed to re-read export PVC %s: %w", exportPVC.Name, err)
 		}
 		exportPVC = refreshed
@@ -982,6 +1005,7 @@ func (r *DataexportReconciler) ensureExportPVReady(ctx context.Context, pv *core
 		specReady = pv.Spec.PersistentVolumeReclaimPolicy == corev1.PersistentVolumeReclaimRetain &&
 			pv.Spec.ClaimRef != nil &&
 			pv.Spec.ClaimRef.Name == exportPVC.Name &&
+			pv.Spec.ClaimRef.UID == exportPVC.UID &&
 			pv.Spec.ClaimRef.Namespace == exportPVC.Namespace
 	}
 
@@ -1100,7 +1124,13 @@ func (r *DataexportReconciler) patchPVLabelAnnotationsClaimRef(ctx context.Conte
 	// changes the policy: parsePVRecoveryInfo treats a missing or unparseable value as an inconsistent PV
 	// and refuses to clean up, and restoreOriginalPVState reads it back. In track-only mode it restores
 	// the same value it recorded, which is the point -- the restore path needs no special case.
-	updatedPv.Annotations[dev1alpha1.AnnotationOriginalReclaimPolicyKey] = string(pv.Spec.PersistentVolumeReclaimPolicy)
+	// A PV this DataExport already holds has the temporary Retain, so what was recorded first is kept.
+	info, infoErr := parsePVRecoveryInfo(pv, dataExport.Namespace, dataExport.Name)
+	if mode == pvPatchRebind && infoErr == nil && pv.Spec.PersistentVolumeReclaimPolicy == corev1.PersistentVolumeReclaimRetain {
+		updatedPv.Annotations[dev1alpha1.AnnotationOriginalReclaimPolicyKey] = string(info.OriginalReclaimPolicy)
+	} else {
+		updatedPv.Annotations[dev1alpha1.AnnotationOriginalReclaimPolicyKey] = string(pv.Spec.PersistentVolumeReclaimPolicy)
+	}
 
 	if mode == pvPatchRebind {
 		// Set Retain to protect data during export
@@ -1358,15 +1388,21 @@ func (r *DataexportReconciler) removeUserPVCExportingAnnotationsAndFinalizer(ctx
 	return nil
 }
 
-// Check for exportPVC exist and doesn't has status Lost (so has Pending or Bound)
+// validateExportPVC returns the export PVC, or nil if it does not exist. The names of a DataExport are the
+// same each time it is created again, so the PVC may be the one of a previous export that is still being
+// deleted. It is read past the cache, which may still show such a PVC as a healthy one.
 func (r *DataexportReconciler) validateExportPVC(ctx context.Context, dataExport *dev1alpha1.DataExport, exportPVCName string) (*corev1.PersistentVolumeClaim, error) {
 	exportPVC := &corev1.PersistentVolumeClaim{}
-	err := r.Client.Get(ctx, types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: exportPVCName}, exportPVC)
+	err := r.Reader.Get(ctx, types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: exportPVCName}, exportPVC)
 	if err != nil {
 		if kubeerrors.IsNotFound(err) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("failed to get exportPVC from cache: %w", err)
+		return nil, fmt.Errorf("failed to get export PVC: %w", err)
+	}
+	// Goes before the check of the phase: the PV is returned to its user first, so such a PVC is often Lost.
+	if exportPVC.DeletionTimestamp != nil {
+		return nil, fmt.Errorf("export PVC %s: %w", exportPVCName, errPreviousExportTerminating)
 	}
 	if exportPVC.Status.Phase == corev1.ClaimLost {
 		return nil, fmt.Errorf("export PVC for dataExport %s already exists and has status Lost", dataExport.GetName())
@@ -1374,14 +1410,34 @@ func (r *DataexportReconciler) validateExportPVC(ctx context.Context, dataExport
 	return exportPVC, nil
 }
 
+// checkPreviousDeploymentGone fails while the Deployment of a previous export is being deleted.
+func (r *DataexportReconciler) checkPreviousDeploymentGone(ctx context.Context, deployName string) error {
+	deploy := &appsv1.Deployment{}
+	err := r.Reader.Get(ctx, types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: deployName}, deploy)
+	if client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("failed to get export deployment: %w", err)
+	}
+	if err == nil && deploy.DeletionTimestamp != nil {
+		return fmt.Errorf("export deployment %s: %w", deployName, errPreviousExportTerminating)
+	}
+	return nil
+}
+
+// validateExportDeploy waits for the export Deployment to start and returns it, or nil if it does not exist.
+// It is read past the cache for the same reason as the export PVC: waiting for a Deployment that is already
+// deleted would last until the timeout.
 func (r *DataexportReconciler) validateExportDeploy(ctx context.Context, dataExport *dev1alpha1.DataExport, exportDeployName string) (*appsv1.Deployment, error) {
 	exportDeploy := &appsv1.Deployment{}
-	err := r.Client.Get(ctx, types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: exportDeployName}, exportDeploy)
+	err := r.Reader.Get(ctx, types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: exportDeployName}, exportDeploy)
 	if err != nil {
 		if kubeerrors.IsNotFound(err) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("failed to get export deployment from cache: %w", err)
+		return nil, fmt.Errorf("failed to get export deployment: %w", err)
+	}
+
+	if exportDeploy.DeletionTimestamp != nil {
+		return nil, fmt.Errorf("export deployment %s: %w", exportDeployName, errPreviousExportTerminating)
 	}
 
 	err = r.waitingForDeploymentLaunch(ctx, dataExport, exportDeployName)

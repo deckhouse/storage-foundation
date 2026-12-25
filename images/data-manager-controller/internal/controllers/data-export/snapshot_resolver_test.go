@@ -585,6 +585,7 @@ func TestGetExportPVCFromSnapshot_FormerRWXSourceExports(t *testing.T) {
 	)
 	r := newResolverReconciler(leaf, content)
 	r.Client = fake.NewClientBuilder().WithScheme(setupTestScheme()).WithObjects(exportPVC).Build()
+	r.Reader = r.Client
 	serveVolumeRestoreRequestStatus(r, sourceVerified(metav1.ConditionTrue, 2))
 
 	got, err := r.getExportPVCFromSnapshot(context.Background(), de, names)
@@ -691,6 +692,7 @@ func TestGetExportPVCFromSnapshot_WaitsForSourceVerified(t *testing.T) {
 			r := newResolverReconciler(newSnapshotLeaf("content1"),
 				newSnapshotContent("content1", "test-ns", artifactKindPersistentVolume, "pv1", "Filesystem"))
 			r.Client = fake.NewClientBuilder().WithScheme(setupTestScheme()).WithObjects(exportPVC).Build()
+			r.Reader = r.Client
 			serveVolumeRestoreRequestStatus(r, tt.conditions...)
 
 			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
@@ -736,6 +738,7 @@ func TestGetExportPVCFromSnapshot_VolumeRestoreRequestGone(t *testing.T) {
 	r := newResolverReconciler(newSnapshotLeaf("content1"),
 		newSnapshotContent("content1", "test-ns", artifactKindPersistentVolume, "pv1", "Filesystem"))
 	r.Client = fake.NewClientBuilder().WithScheme(setupTestScheme()).WithObjects(exportPVC).Build()
+	r.Reader = r.Client
 	r.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("get", "volumerestorerequests",
 		func(action clienttesting.Action) (bool, runtime.Object, error) {
 			return true, nil, kubeerrors.NewNotFound(volumeRestoreRequestGVR.GroupResource(), action.(clienttesting.GetAction).GetName())

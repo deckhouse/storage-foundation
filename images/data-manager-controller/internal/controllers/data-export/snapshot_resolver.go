@@ -18,6 +18,7 @@ package dataexport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -264,7 +265,10 @@ func (r *DataexportReconciler) ensureVolumeRestoreRequest(ctx context.Context, d
 	name := volumeRestoreRequestName(generatedNames)
 	cli := r.Dynamic.Resource(volumeRestoreRequestGVR).Namespace(r.Config.ControllerNamespace)
 
-	if _, err := cli.Get(ctx, name, metav1.GetOptions{}); err == nil {
+	if existing, err := cli.Get(ctx, name, metav1.GetOptions{}); err == nil {
+		if existing.GetDeletionTimestamp() != nil {
+			return fmt.Errorf("VolumeRestoreRequest %s: %w", name, errPreviousExportTerminating)
+		}
 		return nil
 	} else if !kubeerrors.IsNotFound(err) {
 		return fmt.Errorf("get VolumeRestoreRequest %s: %w", name, err)
@@ -456,11 +460,14 @@ func (r *DataexportReconciler) waitForExportPVC(ctx context.Context, vrrName, ex
 		if verified = ok; !verified {
 			return false, nil
 		}
-		if err := r.Client.Get(ctx, key, exportPVC); err != nil {
+		if err := r.Reader.Get(ctx, key, exportPVC); err != nil {
 			if kubeerrors.IsNotFound(err) {
 				return false, nil
 			}
 			return false, err
+		}
+		if exportPVC.DeletionTimestamp != nil {
+			return false, fmt.Errorf("export PVC %s: %w", exportPVCName, errPreviousExportTerminating)
 		}
 		if exportPVC.Spec.VolumeMode == nil {
 			return false, nil
@@ -469,6 +476,9 @@ func (r *DataexportReconciler) waitForExportPVC(ctx context.Context, vrrName, ex
 	})
 	if pollErr == nil {
 		return exportPVC, nil
+	}
+	if errors.Is(pollErr, errPreviousExportTerminating) {
+		return nil, pollErr
 	}
 	if !verified {
 		if !wait.Interrupted(pollErr) {
@@ -479,7 +489,7 @@ func (r *DataexportReconciler) waitForExportPVC(ctx context.Context, vrrName, ex
 
 	// Timed out waiting for Bound: if the PVC at least exists and is shaped (VolumeMode set), hand it on
 	// so the exporter deployment can be created while the bind completes; otherwise hold pending.
-	if err := r.Client.Get(ctx, key, exportPVC); err == nil && exportPVC.Spec.VolumeMode != nil {
+	if err := r.Reader.Get(ctx, key, exportPVC); err == nil && exportPVC.DeletionTimestamp == nil && exportPVC.Spec.VolumeMode != nil {
 		return exportPVC, nil
 	}
 	return nil, fmt.Errorf("export PVC %s not provisioned by VolumeRestoreRequest yet: %w", exportPVCName, ErrTargetNotReady)
