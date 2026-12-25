@@ -169,6 +169,7 @@ func TestDeleteDataExport_UnboundPVC(t *testing.T) {
 func TestDeleteDataExport_PVIsGone(t *testing.T) {
 	pvc := sharedUserPVC(sharedPVName)
 	pvc.Finalizers = []string{dev1alpha1.StorageManagerFinalizerName}
+	pvc.Annotations[DataExportInProgressKey] = "true"
 	r := newSharedReconciler(t, sharedExport(waitingExportName), pvc)
 
 	deleteExport(t, r, waitingExportName)

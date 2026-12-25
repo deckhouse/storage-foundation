@@ -100,7 +100,7 @@ func DeleteDeployment(ctx context.Context, c client.Client, reader client.Reader
 		}
 		return false, fmt.Errorf("failed to get Deployment %s/%s: %w", namespace, name, err)
 	}
-	if isForeign(deploy, app) {
+	if IsForeign(deploy, app) {
 		logger.Info("Keeping the Deployment of the transfer of the other kind")
 		return false, nil
 	}

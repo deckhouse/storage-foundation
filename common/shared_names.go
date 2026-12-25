@@ -41,9 +41,9 @@ func HasImportNames(dataImport *dev1alpha1.DataImport) bool {
 	return dataImport.Annotations[dev1alpha1.AnnotationGeneratedNamesKey] == dev1alpha1.GeneratedNamesImport
 }
 
-// isForeign reports whether an object carries the app label of the other kind. An object without the label
+// IsForeign reports whether an object carries the app label of the other kind. An object without the label
 // counts as own.
-func isForeign(obj client.Object, app string) bool {
+func IsForeign(obj client.Object, app string) bool {
 	label, ok := obj.GetLabels()[dev1alpha1.LabelApplicationKey]
 	return ok && label != app
 }

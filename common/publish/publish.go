@@ -18,6 +18,7 @@ package publish
 
 import (
 	"context"
+	"errors"
 
 	networkingv1 "k8s.io/api/networking/v1"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
@@ -25,6 +26,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
+
+// ErrTerminating marks a Service or an Ingress that is still being deleted. It cannot be used and has to be
+// created again when it is gone.
+var ErrTerminating = errors.New("the object is still being deleted")
 
 // Ensures public URL available for deployment
 // Shorthand to configure both headless service and ingress
@@ -39,7 +44,7 @@ func EnsurePublicURL(ctx context.Context, client client.Client, reader client.Re
 	}
 
 	// Create or update the headless service
-	if err := EnsureHeadlessService(ctx, client, serviceCfg); err != nil {
+	if err := EnsureHeadlessService(ctx, client, reader, serviceCfg); err != nil {
 		logger.Error(err, "Failed to ensure headless service")
 		return "", err
 	}

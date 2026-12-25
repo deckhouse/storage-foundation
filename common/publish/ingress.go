@@ -144,9 +144,13 @@ func EnsureIngressResource(ctx context.Context, cl client.Client, rd client.Read
 	}
 
 	newIngress := makeIngress(cfg, host, cfg.Path, &pathType, ingressClassName, consoleHost)
-	oldIngress, err := GetIngress(ctx, cl, cfg.IngressName)
+	// Past the cache, which may still show a deleted Ingress with its address.
+	oldIngress, err := GetIngress(ctx, rd, cfg.IngressName)
 	if err != nil {
 		return "", err
+	}
+	if oldIngress != nil && oldIngress.DeletionTimestamp != nil {
+		return "", fmt.Errorf("ingress %s: %w", cfg.IngressName.Name, ErrTerminating)
 	}
 
 	if oldIngress == nil {
@@ -164,12 +168,15 @@ func EnsureIngressResource(ctx context.Context, cl client.Client, rd client.Read
 
 	// wait for Ingress resource to be ready
 	if err := wait.PollUntilContextTimeout(ctx, 5*time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
-		ingress, err := GetIngress(ctx, cl, cfg.IngressName)
+		ingress, err := GetIngress(ctx, rd, cfg.IngressName)
 		if err != nil {
 			return false, fmt.Errorf("failed to get Ingress resource %s/%s: %w", cfg.IngressName.Namespace, cfg.IngressName.Name, err)
 		}
 
-		// The client reads from a cache, which may not hold the Ingress created above yet.
+		if ingress != nil && ingress.DeletionTimestamp != nil {
+			return false, ErrTerminating
+		}
+
 		return ingress != nil && len(ingress.Status.LoadBalancer.Ingress) > 0, nil
 	}); err != nil {
 		return "", fmt.Errorf("failed to wait for Ingress resource %s/%s to be ready: %w", cfg.IngressName.Namespace, cfg.IngressName.Name, err)
@@ -179,7 +186,7 @@ func EnsureIngressResource(ctx context.Context, cl client.Client, rd client.Read
 }
 
 // Returns Ingress resource by name, or nil without an error if it does not exist
-func GetIngress(ctx context.Context, cl client.Client, name types.NamespacedName) (*networkingv1.Ingress, error) {
+func GetIngress(ctx context.Context, cl client.Reader, name types.NamespacedName) (*networkingv1.Ingress, error) {
 	logger := log.FromContext(ctx).WithValues("ingressNamespace", name.Namespace, "ingressName", name.Name)
 	ing := &networkingv1.Ingress{}
 	if err := cl.Get(ctx, name, ing); err != nil {

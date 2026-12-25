@@ -18,6 +18,7 @@ package publish
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 
 	corev1 "k8s.io/api/core/v1"
@@ -38,14 +39,18 @@ type HeadlessServiceCfg struct {
 }
 
 // Ensures headless service is created or updated
-func EnsureHeadlessService(ctx context.Context, cl client.Client, cfg HeadlessServiceCfg) error {
+func EnsureHeadlessService(ctx context.Context, cl client.Client, rd client.Reader, cfg HeadlessServiceCfg) error {
 	logger := log.FromContext(ctx).WithValues("serviceNamespace", cfg.ServiceName.Namespace, "serviceName", cfg.ServiceName.Name)
 	logger.Info("Ensuring headless service")
 
 	newSvc := makeHeadlessService(cfg)
-	oldSvc, err := GetHeadlessService(ctx, cl, cfg.ServiceName)
+	// Past the cache, which may still show a deleted Service.
+	oldSvc, err := GetHeadlessService(ctx, rd, cfg.ServiceName)
 	if err != nil {
 		return err
+	}
+	if oldSvc != nil && oldSvc.DeletionTimestamp != nil {
+		return fmt.Errorf("service %s: %w", cfg.ServiceName.Name, ErrTerminating)
 	}
 
 	if oldSvc == nil {
@@ -62,7 +67,7 @@ func EnsureHeadlessService(ctx context.Context, cl client.Client, cfg HeadlessSe
 }
 
 // Returns headless service by name
-func GetHeadlessService(ctx context.Context, cl client.Client, name types.NamespacedName) (*corev1.Service, error) {
+func GetHeadlessService(ctx context.Context, cl client.Reader, name types.NamespacedName) (*corev1.Service, error) {
 	logger := log.FromContext(ctx).WithValues("serviceNamespace", name.Namespace, "serviceName", name.Name)
 
 	svc := &corev1.Service{}

@@ -28,6 +28,7 @@ import (
 	virtv1alpha2 "github.com/deckhouse/virtualization/api/core/v1alpha2"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
@@ -106,6 +107,10 @@ const annBindCompleted = "pv.kubernetes.io/bind-completed"
 const (
 	DataExportInProgressKey        = "storage-foundation.deckhouse.io/data-export-in-progress"
 	DataExportRequestAnnotationKey = "storage-foundation.deckhouse.io/data-export-request"
+	// foreignFinalizerKey on a user PVC is "true" if the finalizer was there before the export marked the PVC and
+	// "false" if the export has set it. A DataImport puts a finalizer of the same name on its target PVC and
+	// removes it itself. An older version of the module marked the PVC without this annotation.
+	foreignFinalizerKey = "storage-foundation.deckhouse.io/data-export-foreign-finalizer"
 	// LegacyDataExportRequestAnnotationKey is the pre-rename spelling of
 	// DataExportRequestAnnotationKey (the key was renamed together with our API group).
 	// RELEASED versions of the virtualization module read only this spelling, and the contract is
@@ -151,6 +156,9 @@ var (
 	// errPreviousExportTerminating marks an object left by a previous DataExport with the same generated
 	// names that is still being deleted. It will be gone in a moment, so the export only has to wait.
 	errPreviousExportTerminating = errors.New("an object of the previous export is still being deleted")
+	// errDeploymentOfDataImport marks a Deployment that a DataImport of the same name, started by an older
+	// version, holds under the name the export needs.
+	errDeploymentOfDataImport = errors.New("the Deployment belongs to the DataImport of the same name, which an older version of the module started; the export starts when that import ends")
 )
 
 const readyMessage = "Server is ready and export started"
@@ -381,16 +389,8 @@ func (r *DataexportReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				})
 				return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 			}
-			if errors.Is(err, errPreviousExportTerminating) {
-				logger.Info("Waiting for the previous export to be cleaned up", "reason", err.Error())
-				meta.SetStatusCondition(&dataExport.Status.Conditions, metav1.Condition{
-					Type:               string(ConditionReady),
-					Status:             metav1.ConditionFalse,
-					Reason:             string(ReasonPending),
-					Message:            err.Error(),
-					ObservedGeneration: dataExport.Generation,
-				})
-				return ctrl.Result{RequeueAfter: previousExportRequeueInterval}, nil
+			if result, wait := waitForServerNames(ctx, dataExport, err); wait {
+				return result, nil
 			}
 			var diskErr *virtualDiskNotReadyError
 			if errors.As(err, &diskErr) {
@@ -412,12 +412,40 @@ func (r *DataexportReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// Case 5: DataExport resource already implemented
 	default:
 		if err := r.reconcilePodReadyResources(ctx, dataExport, generatedNames); err != nil {
+			if result, wait := waitForServerNames(ctx, dataExport, err); wait {
+				return result, nil
+			}
 			return ctrl.Result{}, err
 		}
 		logger.V(1).Info("Case 5: DataExport resource providing already implemented")
 	}
 
 	return ctrl.Result{}, nil
+}
+
+// waitForServerNames reports what holds the names of the export and looks again at a fixed pace. It returns false
+// for any other error.
+func waitForServerNames(ctx context.Context, dataExport *dev1alpha1.DataExport, err error) (ctrl.Result, bool) {
+	var reason ConditionReason
+	var interval time.Duration
+	switch {
+	case errors.Is(err, errPreviousExportTerminating):
+		reason, interval = ReasonPending, previousExportRequeueInterval
+	case errors.Is(err, errDeploymentOfDataImport):
+		reason, interval = ReasonDeploymentFailed, dataExportRequeueInterval
+	default:
+		return ctrl.Result{}, false
+	}
+	log.FromContext(ctx).Info("Waiting for the names of the export to become free", "reason", err.Error())
+	meta.SetStatusCondition(&dataExport.Status.Conditions, metav1.Condition{
+		Type:               string(ConditionReady),
+		Status:             metav1.ConditionFalse,
+		Reason:             string(reason),
+		Message:            err.Error(),
+		ObservedGeneration: dataExport.Generation,
+	})
+	clearPublicURL(dataExport)
+	return ctrl.Result{RequeueAfter: interval}, true
 }
 
 // mutateReadyByErr maps known reconcile errors to Ready condition reasons.
@@ -589,8 +617,9 @@ func (r *DataexportReconciler) implementDataExportProviding(ctx context.Context,
 	var pv *corev1.PersistentVolume
 	var userPVCName string
 
-	// Goes before anything is taken from the user: the volume must not wait for the previous export to stop.
-	err := r.checkPreviousDeploymentGone(ctx, generatedNames.DeployName)
+	// Goes before anything is taken from the user: the volume must not wait for the previous export to stop
+	// or for the DataImport of the same name to end.
+	err := r.checkServerNamesFree(ctx, dataExport, generatedNames)
 	if err != nil {
 		return err
 	}
@@ -737,6 +766,10 @@ func (r *DataexportReconciler) reconcilePodReadyResources(ctx context.Context, d
 		return nil
 	}
 
+	if err := checkExportDeployment(deploy); err != nil {
+		return err
+	}
+
 	// One-time migration: stamp the owning-DataExport annotations onto a Deployment created before the
 	// controller carried them on the Deployment object, so its watch maps a mid-life delete/change back to
 	// this DataExport (createRequest reads these annotations) and drift-repair fires promptly rather than
@@ -757,7 +790,8 @@ func (r *DataexportReconciler) reconcilePodReadyResources(ctx context.Context, d
 // validateExportDeploy.
 func (r *DataexportReconciler) getServerDeployment(ctx context.Context, deployName string) (*appsv1.Deployment, error) {
 	deploy := &appsv1.Deployment{}
-	err := r.Client.Get(ctx, types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: deployName}, deploy)
+	// Past the cache, which may still show the Deployment of the export after a DataImport has taken its name.
+	err := r.Reader.Get(ctx, types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: deployName}, deploy)
 	if err != nil {
 		if kubeerrors.IsNotFound(err) {
 			return nil, nil
@@ -801,6 +835,9 @@ func (r *DataexportReconciler) reconcilePublishResources(ctx context.Context, da
 	if dataExport.Spec.Publish {
 		// ensure Service and Ingress exist, get the resulting public URL
 		publicURL, err := publish.EnsurePublicURL(ctx, r.Client, r.Reader, serviceCfg, ingressCfg)
+		if errors.Is(err, publish.ErrTerminating) {
+			return fmt.Errorf("%w: %w", errPreviousExportTerminating, err)
+		}
 		if err != nil {
 			meta.SetStatusCondition(&dataExport.Status.Conditions, metav1.Condition{
 				Type:               string(ConditionReady),
@@ -1266,7 +1303,11 @@ func (r *DataexportReconciler) ensureUserPVCExportingAnnotationAndFinalizer(ctx 
 			userPVC.Annotations[DataExportInProgressKey] = "true"
 		}
 		hasFinalizer := ContainsString(userPVC.Finalizers, dev1alpha1.StorageManagerFinalizerName)
+		if hasFinalizer && !hasAnnotation {
+			userPVC.Annotations[foreignFinalizerKey] = "true"
+		}
 		if !hasFinalizer {
+			userPVC.Annotations[foreignFinalizerKey] = "false"
 			userPVC.Finalizers = append(userPVC.Finalizers, dev1alpha1.StorageManagerFinalizerName)
 		}
 
@@ -1359,13 +1400,18 @@ func (r *DataexportReconciler) removeUserPVCExportingAnnotationsAndFinalizer(ctx
 	// dataExportRequestAnnotationKeys list. This one function is the only removal point — all three
 	// paths reach it (clearDataExportProviding on DataExport deletion and on TTL expiry, plus the
 	// orphan path removeOrphanResources -> recoverOrphanedUserPVC).
-	annotationsToRemove := make([]string, 0, 1+len(dataExportRequestAnnotationKeys))
-	annotationsToRemove = append(annotationsToRemove, DataExportInProgressKey)
+	annotationsToRemove := make([]string, 0, 2+len(dataExportRequestAnnotationKeys))
+	annotationsToRemove = append(annotationsToRemove, DataExportInProgressKey, foreignFinalizerKey)
 	annotationsToRemove = append(annotationsToRemove, dataExportRequestAnnotationKeys...)
 
 	userPVCNamespacedName := types.NamespacedName{Namespace: userPVC.Namespace, Name: userPVC.Name}
 	err := wait.PollUntilContextTimeout(ctx, 500*time.Millisecond, 3*time.Second, true, func(ctx context.Context) (bool, error) {
 		err := r.Client.Get(ctx, userPVCNamespacedName, userPVC)
+		if err != nil {
+			return false, err
+		}
+
+		ownFinalizer, err := r.isFinalizerOfExport(ctx, userPVC)
 		if err != nil {
 			return false, err
 		}
@@ -1381,7 +1427,7 @@ func (r *DataexportReconciler) removeUserPVCExportingAnnotationsAndFinalizer(ctx
 			}
 		}
 
-		hasFinalizer := ContainsString(userPVC.Finalizers, dev1alpha1.StorageManagerFinalizerName)
+		hasFinalizer := ownFinalizer && ContainsString(userPVC.Finalizers, dev1alpha1.StorageManagerFinalizerName)
 		if hasFinalizer {
 			userPVC.Finalizers = RemoveString(userPVC.Finalizers, dev1alpha1.StorageManagerFinalizerName)
 		}
@@ -1401,6 +1447,41 @@ func (r *DataexportReconciler) removeUserPVCExportingAnnotationsAndFinalizer(ctx
 	}
 
 	return nil
+}
+
+// isFinalizerOfExport reports whether the finalizer on the user PVC, if there is one, was set for an export.
+func (r *DataexportReconciler) isFinalizerOfExport(ctx context.Context, userPVC *corev1.PersistentVolumeClaim) (bool, error) {
+	if userPVC.Annotations[DataExportInProgressKey] != "true" {
+		return false, nil
+	}
+	if foreign, recorded := userPVC.Annotations[foreignFinalizerKey]; recorded {
+		return foreign != "true", nil
+	}
+	// An older version marked the PVC and did not record whose finalizer it is.
+	heldByImport, err := r.isHeldByDataImport(ctx, userPVC)
+	return !heldByImport, err
+}
+
+// isHeldByDataImport reports whether the PVC is the target of a DataImport that is still running or has not
+// finished its cleanup. A new import protects the PVC before it saves its own finalizer.
+func (r *DataexportReconciler) isHeldByDataImport(ctx context.Context, pvc *corev1.PersistentVolumeClaim) (bool, error) {
+	name := pvc.Annotations[dev1alpha1.AnnotationStorageManagerNameKey]
+	if name == "" || pvc.Annotations[dev1alpha1.AnnotationStorageManagerNamespaceKey] != pvc.Namespace {
+		return false, nil
+	}
+	dataImport := &dev1alpha1.DataImport{}
+	key := types.NamespacedName{Namespace: pvc.Namespace, Name: name}
+	if err := r.Reader.Get(ctx, key, dataImport); err != nil {
+		if kubeerrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to get DataImport %s of PVC %s: %w", key, pvc.Name, err)
+	}
+	if dataImport.Spec.PvcTemplate == nil || dataImport.Spec.PvcTemplate.Name != pvc.Name {
+		return false, nil
+	}
+	running := dataImport.DeletionTimestamp == nil && !Phase(dataImport.Status.Phase).IsTerminal()
+	return running || ContainsString(dataImport.Finalizers, dev1alpha1.StorageManagerFinalizerName), nil
 }
 
 // validateExportPVC returns the export PVC, or nil if it does not exist. The names of a DataExport are the
@@ -1425,15 +1506,45 @@ func (r *DataexportReconciler) validateExportPVC(ctx context.Context, dataExport
 	return exportPVC, nil
 }
 
-// checkPreviousDeploymentGone fails while the Deployment of a previous export is being deleted.
-func (r *DataexportReconciler) checkPreviousDeploymentGone(ctx context.Context, deployName string) error {
+// checkServerNamesFree fails while an object that has to serve the export is being deleted or its Deployment
+// belongs to a DataImport.
+func (r *DataexportReconciler) checkServerNamesFree(ctx context.Context, dataExport *dev1alpha1.DataExport, names Names) error {
 	deploy := &appsv1.Deployment{}
-	err := r.Reader.Get(ctx, types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: deployName}, deploy)
-	if client.IgnoreNotFound(err) != nil {
-		return fmt.Errorf("failed to get export deployment: %w", err)
+	if err := r.checkNotTerminating(ctx, deploy, "deployment", types.NamespacedName{Namespace: r.Config.ControllerNamespace, Name: names.DeployName}); err != nil {
+		return err
 	}
-	if err == nil && deploy.DeletionTimestamp != nil {
-		return fmt.Errorf("export deployment %s: %w", deployName, errPreviousExportTerminating)
+	if err := checkExportDeployment(deploy); err != nil {
+		return err
+	}
+	if !dataExport.Spec.Publish {
+		return nil
+	}
+	serviceCfg, ingressCfg := r.makePublishConfigs(dataExport, names)
+	if err := r.checkNotTerminating(ctx, &corev1.Service{}, "service", serviceCfg.ServiceName); err != nil {
+		return err
+	}
+	return r.checkNotTerminating(ctx, &networkingv1.Ingress{}, "ingress", ingressCfg.IngressName)
+}
+
+// checkNotTerminating reads the object past the cache and fails if it is being deleted.
+func (r *DataexportReconciler) checkNotTerminating(ctx context.Context, obj client.Object, kind string, key types.NamespacedName) error {
+	err := r.Reader.Get(ctx, key, obj)
+	if client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("failed to get %s %s: %w", kind, key, err)
+	}
+	if err == nil && obj.GetDeletionTimestamp() != nil {
+		return fmt.Errorf("export %s %s: %w", kind, key.Name, errPreviousExportTerminating)
+	}
+	return nil
+}
+
+// checkExportDeployment fails if the Deployment cannot serve the export.
+func checkExportDeployment(deploy *appsv1.Deployment) error {
+	if deploy.DeletionTimestamp != nil {
+		return fmt.Errorf("export deployment %s: %w", deploy.Name, errPreviousExportTerminating)
+	}
+	if IsForeign(deploy, dev1alpha1.LabelDataExportValue) {
+		return fmt.Errorf("deployment %s: %w", deploy.Name, errDeploymentOfDataImport)
 	}
 	return nil
 }
@@ -1451,8 +1562,8 @@ func (r *DataexportReconciler) validateExportDeploy(ctx context.Context, dataExp
 		return nil, fmt.Errorf("failed to get export deployment: %w", err)
 	}
 
-	if exportDeploy.DeletionTimestamp != nil {
-		return nil, fmt.Errorf("export deployment %s: %w", exportDeployName, errPreviousExportTerminating)
+	if err := checkExportDeployment(exportDeploy); err != nil {
+		return nil, err
 	}
 
 	err = r.waitingForDeploymentLaunch(ctx, dataExport, exportDeployName)
