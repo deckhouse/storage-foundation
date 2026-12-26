@@ -18,6 +18,7 @@ package httpiohelpers
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
@@ -75,8 +76,8 @@ func ParseFileAttributes(r *http.Request) (perm *uint32, uid, gid int, err error
 	return perm, uid, gid, nil
 }
 
-// SetFileAttributes works on the open file, so the path cannot be redirected to another one.
-func SetFileAttributes(f *os.File, perm fs.FileMode, uid, gid int) error {
+// SetFileAttributes changes the open file itself, even if its name leads to another file now.
+func SetFileAttributes(f *os.File, perm fs.FileMode, uid, gid int, mtime time.Time) error {
 	if perm != 0 {
 		if err := f.Chmod(perm); err != nil {
 			return errInvalidPermissionsOctalNumber
@@ -85,6 +86,12 @@ func SetFileAttributes(f *os.File, perm fs.FileMode, uid, gid int) error {
 	if uid >= 0 && gid >= 0 {
 		if err := f.Chown(uid, gid); err != nil {
 			return errInvalidUID
+		}
+	}
+	if !mtime.IsZero() {
+		// There is no os.File.Chtimes. This link leads to the open file, not to its name.
+		if err := os.Chtimes(fmt.Sprintf("/proc/self/fd/%d", f.Fd()), time.Time{}, mtime); err != nil {
+			return errInvalidModTime
 		}
 	}
 	return nil

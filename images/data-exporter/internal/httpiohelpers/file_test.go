@@ -173,7 +173,7 @@ func TestSetFileAttributes(t *testing.T) {
 	t.Run("applies permissions and owner", func(t *testing.T) {
 		f := newFile(t)
 
-		require.NoError(t, SetFileAttributes(f, 0o640, os.Getuid(), os.Getgid()))
+		require.NoError(t, SetFileAttributes(f, 0o640, os.Getuid(), os.Getgid(), time.Time{}))
 
 		fi, err := f.Stat()
 		require.NoError(t, err)
@@ -184,20 +184,20 @@ func TestSetFileAttributes(t *testing.T) {
 	require.NoError(t, closed.Close())
 
 	t.Run("nothing to set", func(t *testing.T) {
-		require.NoError(t, SetFileAttributes(closed, 0, -1, -1))
+		require.NoError(t, SetFileAttributes(closed, 0, -1, -1, time.Time{}))
 	})
 
 	t.Run("owner needs both uid and gid", func(t *testing.T) {
-		require.NoError(t, SetFileAttributes(closed, 0, os.Getuid(), -1))
-		require.NoError(t, SetFileAttributes(closed, 0, -1, os.Getgid()))
+		require.NoError(t, SetFileAttributes(closed, 0, os.Getuid(), -1, time.Time{}))
+		require.NoError(t, SetFileAttributes(closed, 0, -1, os.Getgid(), time.Time{}))
 	})
 
 	t.Run("chmod fails", func(t *testing.T) {
-		require.ErrorIs(t, SetFileAttributes(closed, 0o640, -1, -1), errInvalidPermissionsOctalNumber)
+		require.ErrorIs(t, SetFileAttributes(closed, 0o640, -1, -1, time.Time{}), errInvalidPermissionsOctalNumber)
 	})
 
 	t.Run("chown fails", func(t *testing.T) {
-		require.ErrorIs(t, SetFileAttributes(closed, 0, os.Getuid(), os.Getgid()), errInvalidUID)
+		require.ErrorIs(t, SetFileAttributes(closed, 0, os.Getuid(), os.Getgid(), time.Time{}), errInvalidUID)
 	})
 }
 
@@ -205,4 +205,40 @@ func TestHTTPErrorKeepsMessageOfWrappedError(t *testing.T) {
 	err := &HTTPError{Err: errors.New("file not found"), Status: http.StatusNotFound}
 
 	require.EqualError(t, err, "file not found")
+}
+
+// The name leads to another file after the file has been opened.
+func TestSetFileAttributesChangesOpenFile(t *testing.T) {
+	mtime := time.Date(2025, 6, 7, 8, 9, 10, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		take func(other, path string) error
+	}{
+		{name: "symbolic link", take: os.Symlink},
+		{name: "hard link", take: os.Link},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path, moved, other := filepath.Join(dir, "file"), filepath.Join(dir, "moved"), filepath.Join(dir, "other")
+			require.NoError(t, os.WriteFile(other, nil, 0o600))
+			before, err := os.Stat(other)
+			require.NoError(t, err)
+			f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o640)
+			require.NoError(t, err)
+			defer f.Close()
+			require.NoError(t, os.Rename(path, moved))
+			require.NoError(t, tc.take(other, path))
+
+			require.NoError(t, SetFileAttributes(f, 0o604, os.Getuid(), os.Getgid(), mtime))
+
+			fi, err := os.Stat(moved)
+			require.NoError(t, err)
+			require.Equal(t, os.FileMode(0o604), fi.Mode())
+			require.True(t, mtime.Equal(fi.ModTime()))
+			after, err := os.Stat(other)
+			require.NoError(t, err)
+			require.Equal(t, before.Mode(), after.Mode())
+			require.Equal(t, before.ModTime(), after.ModTime())
+		})
+	}
 }

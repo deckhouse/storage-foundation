@@ -28,7 +28,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/common"
@@ -221,9 +222,14 @@ func (h *ImportFilesystemHandler) CreateFile(w http.ResponseWriter, r *http.Requ
 			http.Error(w, "Error file access denied", http.StatusInternalServerError)
 			return
 		}
-		if offset != currentSize {
+		repeatsLastByte := offset == lastByteOffset(currentSize) && currentSize <= expectedTotal
+		if offset != currentSize && !repeatsLastByte {
 			h.logger.Info("upload offset mismatch", "path", name, "currentSize", currentSize, "offset", offset)
-			w.Header().Set("X-Expected-Offset", strconv.FormatInt(currentSize, 10))
+			expectedOffset := currentSize
+			if currentSize == expectedTotal {
+				expectedOffset = lastByteOffset(currentSize)
+			}
+			w.Header().Set("X-Expected-Offset", strconv.FormatInt(expectedOffset, 10))
 			http.Error(w, http.StatusText(http.StatusConflict), http.StatusConflict)
 			return
 		}
@@ -252,16 +258,20 @@ func (h *ImportFilesystemHandler) CreateFile(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	newSize := currentSize + written
+	newSize := max(currentSize, offset+written)
 	isComplete := expectedTotal >= 0 && newSize == expectedTotal
 
-	// Attributes go on the completed temporary file, so a failure leaves the upload unpublished and retryable.
+	// The attributes are set last, on this very file, whatever its name leads to by then. The file is closed before
+	// that: closing reports delayed write errors, and a write delayed by a network filesystem changes the time.
+	var uploaded *os.File
 	if isComplete {
-		if err := httpiohelpers.SetFileAttributes(f, filePerm, uid, gid); err != nil {
-			h.logger.Error("failed to set file attributes", "path", tempName, "error", err)
-			http.Error(w, "error setting file attributes", http.StatusInternalServerError)
+		uploaded, err = duplicate(f)
+		if err != nil {
+			h.logger.Error("failed to duplicate the file descriptor", "path", tempName, "error", err)
+			http.Error(w, "Error file access denied", http.StatusInternalServerError)
 			return
 		}
+		defer uploaded.Close()
 	}
 
 	err = f.Close()
@@ -277,22 +287,35 @@ func (h *ImportFilesystemHandler) CreateFile(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Set after the file is closed: a delayed write of a network filesystem would change the time again.
-	if !modTime.IsZero() {
-		if err := h.root.Chtimes(tempName, time.Time{}, modTime); err != nil {
-			h.logger.Error("failed to set modification time", "path", tempName, "error", err)
-			http.Error(w, "error setting file attributes", http.StatusInternalServerError)
-			return
-		}
-	}
-
 	if err := h.root.Rename(tempName, name); err != nil {
 		h.logger.Error("failed to rename temporary file", "from", tempName, "to", name, "error", err)
 		http.Error(w, "error renaming temporary file", http.StatusInternalServerError)
 		return
 	}
 
+	if err := httpiohelpers.SetFileAttributes(uploaded, filePerm, uid, gid, modTime); err != nil {
+		h.logger.Error("failed to set file attributes", "path", name, "error", err)
+		http.Error(w, "error setting file attributes", http.StatusInternalServerError)
+		return
+	}
+
+	if err := uploaded.Close(); err != nil {
+		h.logger.Error("failed to close file after setting attributes", "path", name, "error", err)
+		http.Error(w, "Error closing file", http.StatusInternalServerError)
+		return
+	}
+
 	w.WriteHeader(http.StatusCreated)
+}
+
+// duplicate returns another descriptor of the open file.
+func duplicate(f *os.File) (*os.File, error) {
+	fd, err := unix.FcntlInt(f.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return nil, os.NewSyscallError("fcntl", err)
+	}
+
+	return os.NewFile(uintptr(fd), f.Name()), nil
 }
 
 func (h *ImportFilesystemHandler) CompleteImport(w http.ResponseWriter, _ *http.Request) {
@@ -303,6 +326,13 @@ func (h *ImportFilesystemHandler) CompleteImport(w http.ResponseWriter, _ *http.
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+// lastByteOffset is the offset from which a client continues a temporary file of the given size. A temporary file stays
+// complete if its rename fails. A client that is told its full size has nothing to send and ends the import without
+// the file. The last byte, sent again, makes the server repeat the rename.
+func lastByteOffset(size int64) int64 {
+	return max(size-1, 0)
 }
 
 func (h *ImportFilesystemHandler) HeadFile(w http.ResponseWriter, r *http.Request) {
@@ -317,7 +347,7 @@ func (h *ImportFilesystemHandler) HeadFile(w http.ResponseWriter, r *http.Reques
 
 	tfi, err := h.root.Lstat(tempName)
 	if err == nil {
-		w.Header().Set("X-Next-Offset", strconv.FormatInt(tfi.Size(), 10))
+		w.Header().Set("X-Next-Offset", strconv.FormatInt(lastByteOffset(tfi.Size()), 10))
 		w.WriteHeader(http.StatusOK)
 		return
 	} else if !os.IsNotExist(err) {

@@ -409,6 +409,12 @@ for a completed file has no `X-Next-Offset`:
 HTTP/1.1 201 Created
 ```
 
+The permissions, the owner, and the modification time are set after the rename. If they cannot be set, the server returns
+`500`. The file stays in the volume with all its data, but its attributes may be wrong. A repeated upload does not set
+them, because the file is already complete. Check the attributes after the import and correct them in a Pod that uses the
+volume. When `d8 data import upload` sends a file in several chunks, it may repeat the request itself and end
+successfully. The error is then seen only in the warning `transfer interrupted, retrying from the durable offset`.
+
 After all files are uploaded, send `POST /api/v1/finished` even if the final chunk returned `201`.
 
 #### Query file upload progress
@@ -420,12 +426,27 @@ HEAD /api/v1/files/<FILE_PATH> HTTP/1.1
 Content-Length: 0
 ```
 
-Response while the upload is incomplete:
+Response while the upload is incomplete, if `5` bytes are uploaded:
 
 ```http
 HTTP/1.1 200 OK
-X-Next-Offset: 5
+X-Next-Offset: 4
 ```
+
+`X-Next-Offset` is the offset of the last uploaded byte. Continue the upload from this offset: the server writes this byte
+again. It also accepts a chunk that starts right after the last byte, and no other offset.
+
+If the uploaded file cannot be renamed, the server returns `500` and keeps the data in the `.tempupload` file. Remove the
+cause and repeat the upload with `d8 data import upload --resume`, or send the last byte again. The server then repeats
+the rename. `d8 data import upload` sends no requests for an empty file; upload it with a `PUT` request.
+
+Do not keep files of your own named `<FILE_PATH>.tempupload` in the volume if you upload `<FILE_PATH>`. The server takes
+such a file for an unfinished upload:
+
+- a file that is not larger than the uploaded one becomes `<FILE_PATH>`, and its own data stays at the beginning. If the
+  sizes are equal, only the last byte is taken from the uploaded file;
+- if the file is exactly one byte larger, `d8 data import upload --resume` ends successfully, but `<FILE_PATH>` does not
+  appear in the volume.
 
 #### Finish the file import
 

@@ -413,9 +413,9 @@ func TestHeadReportsUploadProgress(t *testing.T) {
 		wantNextOffset    string
 		wantContentLength string
 	}{
-		{path: "partial", wantCode: http.StatusOK, wantNextOffset: "3"},
+		{path: "partial", wantCode: http.StatusOK, wantNextOffset: "2"},
 		{path: "done", wantCode: http.StatusOK, wantContentLength: "6"},
-		{path: "both", wantCode: http.StatusOK, wantNextOffset: "2"},
+		{path: "both", wantCode: http.StatusOK, wantNextOffset: "1"},
 		{path: "missing", wantCode: http.StatusNotFound, wantContentLength: "0"},
 		{path: "dir/missing", wantCode: http.StatusNotFound, wantContentLength: "0"},
 	} {
@@ -460,7 +460,7 @@ func TestPutResumesThroughTemporaryFile(t *testing.T) {
 
 	rr = serve(handler, newRequest(http.MethodHead, "dir/file"))
 	require.Equal(t, http.StatusOK, rr.Code)
-	require.Equal(t, "5", rr.Header().Get("X-Next-Offset"))
+	require.Equal(t, "4", rr.Header().Get("X-Next-Offset"), "the last byte is sent again")
 
 	for _, offset := range []int{0, 3, 7} {
 		rr = serve(handler, newChunk("dir/file", offset, 10, "ZZZZZ"))
@@ -697,20 +697,33 @@ func TestPostFailsWhenStateCannotBeSaved(t *testing.T) {
 }
 
 func TestPutReportsFailedRenameOfCompletedUpload(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may change a read-only directory")
+	}
 	root := t.TempDir()
-	// A directory in place of the final file makes the rename of the completed upload fail.
-	final := filepath.Join(root, "file")
-	require.NoError(t, os.MkdirAll(filepath.Join(final, "child"), 0o750))
-	require.NoError(t, os.WriteFile(final+".tempupload", []byte("da"), 0o640))
+	dir := filepath.Join(root, "dir")
+	final := filepath.Join(dir, "file")
+	mtime := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
+	require.NoError(t, os.Mkdir(dir, 0o750))
+	require.NoError(t, os.WriteFile(final, []byte("old"), 0o600))
+	require.NoError(t, os.Chtimes(final, time.Time{}, mtime))
+	require.NoError(t, os.WriteFile(final+".tempupload", []byte("0123"), 0o640))
+	require.NoError(t, os.Chmod(dir, 0o550))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o750) })
 	handler := newHandler(t, root)
+	req := newChunk("dir/file", 4, 8, "4567")
+	req.Header.Set("X-Attribute-Permissions", "0604")
+	req.Header.Set("X-Attribute-ModTime", "2025-06-07T08:09:10Z")
 
-	rr := serve(handler, newChunk("file", 2, 4, "ta"))
+	rr := serve(handler, req)
 
 	require.Equal(t, http.StatusInternalServerError, rr.Code, "body=%q", rr.Body.String())
+	requireFileContent(t, final, "old")
 	fi, err := os.Lstat(final)
 	require.NoError(t, err)
-	require.True(t, fi.IsDir())
-	requireFileContent(t, final+".tempupload", "data")
+	require.Equal(t, os.FileMode(0o600), fi.Mode())
+	require.True(t, mtime.Equal(fi.ModTime()), "want %v, got %v", mtime, fi.ModTime())
+	requireFileContent(t, final+".tempupload", "01234567")
 }
 
 func TestPutOfPartialChunkAnswersWithoutError(t *testing.T) {
@@ -772,15 +785,64 @@ func TestPutReportsFailedAttributesOfCompletedUpload(t *testing.T) {
 	}
 	root := t.TempDir()
 	handler := newHandler(t, root)
-	req := newChunk("file", 0, 4, "data")
+	require.Equal(t, http.StatusNoContent, serve(handler, newChunk("file", 0, 8, "0123")).Code)
+	req := newChunk("file", 4, 8, "4567")
 	req.Header.Set("X-Attribute-Uid", "4321")
 	req.Header.Set("X-Attribute-Gid", "8765")
 
 	rr := serve(handler, req)
 
 	require.Equal(t, http.StatusInternalServerError, rr.Code, "body=%q", rr.Body.String())
-	requireNotExist(t, filepath.Join(root, "file"))
-	requireFileContent(t, filepath.Join(root, "file.tempupload"), "data")
+	requireFileContent(t, filepath.Join(root, "file"), "01234567")
+	requireNotExist(t, filepath.Join(root, "file.tempupload"))
+}
+
+// Another file takes the final name as soon as the uploaded one gets it.
+func TestPutChangesOnlyUploadedFileWhileItsNameIsReplaced(t *testing.T) {
+	root := t.TempDir()
+	final, other := filepath.Join(root, "file"), filepath.Join(root, "other")
+	mtime := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
+	require.NoError(t, os.WriteFile(other, []byte("other"), 0o600))
+	require.NoError(t, os.Chtimes(other, time.Time{}, mtime))
+	handler := newHandler(t, root)
+
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if _, err := os.Lstat(final); err == nil {
+				_ = os.Remove(final)
+				_ = os.Link(other, final)
+				_ = os.Remove(final)
+			}
+		}
+	}()
+
+	uploads := 0
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		_ = os.Remove(final + ".tempupload")
+		req := newChunk("file", 0, 4, "data")
+		req.Header.Set("X-Attribute-Permissions", "0604")
+		req.Header.Set("X-Attribute-ModTime", "2025-06-07T08:09:10Z")
+		if serve(handler, req).Code == http.StatusCreated {
+			uploads++
+		}
+	}
+	close(stop)
+	<-done
+	require.Positive(t, uploads)
+
+	fi, err := os.Lstat(other)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), fi.Mode())
+	require.True(t, mtime.Equal(fi.ModTime()), "want %v, got %v", mtime, fi.ModTime())
+	requireFileContent(t, other, "other")
 }
 
 func TestPutReplacesExistingFileOfOtherSize(t *testing.T) {
