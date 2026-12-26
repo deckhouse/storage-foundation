@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-logr/logr"
@@ -29,6 +30,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apiserver/pkg/authentication/user"
+	"k8s.io/apiserver/pkg/authorization/authorizer"
+	"k8s.io/apiserver/pkg/endpoints/request"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	storagev1alpha1 "github.com/deckhouse/state-snapshotter/api/storage/v1alpha1"
@@ -287,17 +291,60 @@ func capturedPVCJSON() []byte {
 // newTestHandler wires a handler over the given reader and core.
 func newTestHandler(reader client.Reader, core CoreContentManifests) *Handler {
 	log := logr.Discard()
-	return NewHandler(NewRestoreService(reader, core, log), NewUploadFacade(reader, core, log), log)
+	return NewHandler(NewRestoreService(reader, core, testKinds, log), NewUploadFacade(reader, core, log), log)
 }
 
 // serve routes one request through the handler's own mux, so the tests exercise the registered routes
-// and not just the methods behind them.
+// and not just the methods behind them. The caller may download the manifests of every snapshot.
 func serve(h *Handler, req *http.Request) *httptest.ResponseRecorder {
+	return serveAs(h, req, &grants{allowed: []string{downloadIn(PrimaryGroup), downloadIn(DeprecatedAliasGroup)}})
+}
+
+// serveAs is serve for a caller with the given rights.
+func serveAs(h *Handler, req *http.Request, authz authorizer.UnconditionalAuthorizer) *httptest.ResponseRecorder {
 	mux := http.NewServeMux()
 	h.SetupRoutes(mux)
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
+	caller := &user.DefaultInfo{Name: "test-caller"}
+	withAuthorizer(mux, authz).ServeHTTP(rec, req.WithContext(request.WithUser(req.Context(), caller)))
 	return rec
+}
+
+func downloadIn(group string) string {
+	return testNamespace + ":" + group + "/" + ResourceVolumeSnapshots + "/" + SubresourceManifestsDownload
+}
+
+// grants is an authorizer that allows the listed "namespace:group/resource[/subresource][/name]" to be read.
+// A grant without a name covers every name, as in RBAC. A question starting with fail gets no answer.
+type grants struct {
+	allowed []string
+	fail    string
+}
+
+func (g *grants) Authorize(_ context.Context, a authorizer.Attributes) (authorizer.Decision, string, error) {
+	if a.GetVerb() != "get" || !a.IsResourceRequest() || a.GetUser().GetName() != "test-caller" {
+		return authorizer.DecisionNoOpinion, "", nil
+	}
+	whole := a.GetNamespace() + ":" + a.GetAPIGroup() + "/" + a.GetResource()
+	if a.GetSubresource() != "" {
+		whole += "/" + a.GetSubresource()
+	}
+	if g.fail != "" && strings.HasPrefix(whole, g.fail) {
+		return authorizer.DecisionNoOpinion, "", fmt.Errorf("the review of %s failed", testPVCName)
+	}
+	for _, grant := range g.allowed {
+		if grant == whole || (a.GetName() != "" && grant == whole+"/"+a.GetName()) {
+			return authorizer.DecisionAllow, "", nil
+		}
+	}
+	return authorizer.DecisionNoOpinion, "", nil
+}
+
+// testKinds are the kinds the cluster of these tests serves.
+func testKinds(_ context.Context, gvk schema.GroupVersionKind) ([]string, error) {
+	return map[string][]string{
+		"PersistentVolumeClaim": {"persistentvolumeclaims"}, "ConfigMap": {"configmaps"},
+	}[gvk.Kind], nil
 }
 
 // subresourcePath builds /apis/<group>/v1/namespaces/<ns>/volumesnapshots/<name>/<subresource>.

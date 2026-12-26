@@ -14,3 +14,4 @@ fixes:
 
 security:
   - "The data server of `DataExport` and `DataImport` can no longer leave the volume through a symbolic link, even if a file is replaced with a link while it is being opened. The behavior of an import has changed: it refuses a path that contains a symbolic link with the code `400`. Before, it followed the link, for example to another directory of the same volume."
+  - "Reading a `VolumeSnapshot` for restoration (`manifests-with-data-restoration`) no longer returns objects that the caller cannot read directly: the request fails with `403` and lists their kinds, or, with `unreadable=omit`, returns the other objects and lists the omitted kinds. There is no check only if the caller may download the manifests of the same snapshot, for example with the `Admin` access level, the `admin` role, or the backup agent role."

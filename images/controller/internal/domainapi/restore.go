@@ -19,7 +19,9 @@ package domainapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -27,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	storagev1alpha1 "github.com/deckhouse/state-snapshotter/api/storage/v1alpha1"
+	"github.com/deckhouse/state-snapshotter/pkg/snapshotsdk/restoreapi"
 	"github.com/deckhouse/state-snapshotter/pkg/snapshotsdk/transform"
 )
 
@@ -43,12 +46,15 @@ type RestoreService struct {
 	// hand out manifests of a node that is mid-recapture.
 	reader client.Reader
 	core   CoreContentManifests
-	log    logr.Logger
+	// kinds names the resource of a kind for the access checks. Without it a caller whose objects are
+	// checked is answered 503.
+	kinds restoreapi.KindResourceLookup
+	log   logr.Logger
 }
 
 // NewRestoreService builds the read half of the facade. reader must be uncached.
-func NewRestoreService(reader client.Reader, core CoreContentManifests, log logr.Logger) *RestoreService {
-	return &RestoreService{reader: reader, core: core, log: log}
+func NewRestoreService(reader client.Reader, core CoreContentManifests, kinds restoreapi.KindResourceLookup, log logr.Logger) *RestoreService {
+	return &RestoreService{reader: reader, core: core, kinds: kinds, log: log}
 }
 
 // NodeManifestsDownload serves manifests-download as a pure PROXY: it resolves the addressed
@@ -69,8 +75,89 @@ func (s *RestoreService) NodeManifestsDownload(ctx context.Context, namespace, n
 	return raw, nil
 }
 
-// ManifestsWithDataRestoration compiles the apply-ready restore output of one VolumeSnapshot: the PVC it
-// captured, pointed at this very snapshot as its data source.
+// ManifestsWithDataRestoration returns the whole apply-ready restore output of one VolumeSnapshot. It is
+// for a caller who may download the manifests of the snapshot; anyone else gets ReadableManifests.
+func (s *RestoreService) ManifestsWithDataRestoration(ctx context.Context, opts transform.Options) ([]byte, error) {
+	objects, err := s.compile(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	if opts.FilterKind != "" {
+		objects, err = transform.FilterSingleObject(objects, opts, restoreSubject(opts))
+		if err != nil {
+			return nil, err
+		}
+	}
+	return encodeObjects(restoreapi.ReadableObjects{Objects: objects}, opts)
+}
+
+// ReadableManifests is ManifestsWithDataRestoration for a caller who may read only a part of the namespace:
+// an output with an object the caller cannot read directly is refused, or returned without that object if
+// the caller asked for it.
+//
+// Nothing the caller cannot read may show in a failure either. An error of the compilation is logged and
+// replaced by one of the same status that names only the requested snapshot, and an object the filter
+// addresses but the caller cannot read is reported exactly like an absent one.
+func (s *RestoreService) ReadableManifests(ctx context.Context, opts transform.Options, review restoreapi.AccessReviewer) ([]byte, error) {
+	objects, err := s.compile(ctx, opts)
+	if err != nil {
+		return nil, s.withoutDetails(opts, err)
+	}
+	if opts.FilterKind != "" {
+		var matches []unstructured.Unstructured
+		for i := range objects {
+			if transform.MatchesFilter(&objects[i], opts) {
+				matches = append(matches, objects[i])
+			}
+		}
+		objects = matches
+	}
+
+	readable, err := restoreapi.SplitReadable(ctx, objects, review, s.kinds)
+	if err != nil {
+		return nil, s.withoutDetails(opts, err)
+	}
+	if opts.FilterKind == "" {
+		return encodeObjects(readable, opts)
+	}
+
+	objects, err = transform.FilterSingleObject(readable.Objects, opts, restoreSubject(opts))
+	if errors.Is(err, transform.ErrNotFound) {
+		return nil, fmt.Errorf("%w, or you cannot read it", err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return encodeObjects(restoreapi.ReadableObjects{Objects: objects}, opts)
+}
+
+// withoutDetails keeps the status of an error and hides its text.
+func (s *RestoreService) withoutDetails(opts transform.Options, err error) error {
+	code, reason := readErrorStatus(err)
+	var decided *facadeStatusError
+	if errors.As(err, &decided) && code == http.StatusNotFound {
+		// Only the requested snapshot itself is reported this way, by the name the caller gave.
+		return err
+	}
+	s.log.Info("refused a restoration read, the details are not shown to the caller",
+		"namespace", opts.SnapshotNamespace, "name", opts.SnapshotName, "error", err.Error())
+	text := "cannot be prepared for restoration"
+	switch {
+	case code >= http.StatusInternalServerError:
+		text = "could not be read or checked, retry later"
+	case errors.Is(err, transform.ErrNotReady):
+		text = "cannot be read for restoration yet"
+	}
+	return newFacadeStatusError(code, reason, fmt.Sprintf(
+		"the content of VolumeSnapshot %s %s; the details are in the log of the storage-foundation controller", restoreSubject(opts), text))
+}
+
+func restoreSubject(opts transform.Options) string {
+	return opts.SnapshotNamespace + "/" + opts.SnapshotName
+}
+
+// compile builds the restore output of one VolumeSnapshot: the PVC it captured, pointed at this very
+// snapshot as its data source.
 //
 // The gates below are fail-closed and each of them prevents handing out a manifest that would restore
 // WRONG or EMPTY data, which is why none of them degrades to a partial answer:
@@ -84,7 +171,7 @@ func (s *RestoreService) NodeManifestsDownload(ctx context.Context, namespace, n
 // output and the core's, and a second implementation of the PVC-to-snapshot binding that dropped one rule
 // would emit a PVC with no data source — accepted by the API and provisioned as an empty volume, with the
 // loss visible only when someone reads the data back.
-func (s *RestoreService) ManifestsWithDataRestoration(ctx context.Context, opts transform.Options) ([]byte, error) {
+func (s *RestoreService) compile(ctx context.Context, opts transform.Options) ([]unstructured.Unstructured, error) {
 	namespace, name := opts.SnapshotNamespace, opts.SnapshotName
 
 	id, content, err := resolveBoundContent(ctx, s.reader, namespace, name)
@@ -138,16 +225,9 @@ func (s *RestoreService) ManifestsWithDataRestoration(ctx context.Context, opts 
 		return nil, err
 	}
 
-	if opts.FilterKind != "" {
-		objects, err = transform.FilterSingleObject(objects, opts, fmt.Sprintf("%s/%s", namespace, name))
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	s.log.V(1).Info("compiled manifests-with-data-restoration",
 		"namespace", namespace, "name", name, "content", content.Name, "objects", len(objects))
-	return marshalObjects(objects)
+	return objects, nil
 }
 
 // pvcDataBindings projects the bound content's data binding onto the compilation's view of it. The
@@ -190,17 +270,18 @@ func decodeManifestArray(raw []byte) ([]unstructured.Unstructured, error) {
 	return list, nil
 }
 
-// marshalObjects serializes compiled objects as a JSON array, refusing a duplicate identity.
+// encodeObjects renders the answer, refusing a duplicate identity.
 //
-// The empty result is `[]` and never `null`: a client applies the concatenation of several servers'
-// answers, and one of them answering null makes the whole document unparseable as a list. The duplicate
-// check is fail-closed for the same reason as everywhere else on this path — two objects of one identity
-// mean one of them silently wins on apply.
-func marshalObjects(objects []unstructured.Unstructured) ([]byte, error) {
-	seen := make(map[string]struct{}, len(objects))
-	raw := make([]map[string]interface{}, 0, len(objects))
-	for i := range objects {
-		obj := objects[i]
+// The duplicate check is fail-closed for the same reason as everywhere else on this path: two objects of one
+// identity mean one of them silently wins on apply. A refusal for the caller's rights comes first, whatever
+// else is wrong with the output.
+func encodeObjects(output restoreapi.ReadableObjects, opts transform.Options) ([]byte, error) {
+	if len(output.UnreadableKinds) > 0 && !opts.OmitUnreadable {
+		return restoreapi.EncodeOutput(output, opts)
+	}
+	seen := make(map[string]struct{}, len(output.Objects))
+	for i := range output.Objects {
+		obj := &output.Objects[i]
 		namespace := obj.GetNamespace()
 		if namespace == "" {
 			namespace = "_cluster"
@@ -210,11 +291,6 @@ func marshalObjects(objects []unstructured.Unstructured) ([]byte, error) {
 			return nil, fmt.Errorf("%w: duplicate object %s", transform.ErrContractViolation, key)
 		}
 		seen[key] = struct{}{}
-		raw = append(raw, obj.Object)
 	}
-	data, err := json.Marshal(raw)
-	if err != nil {
-		return nil, fmt.Errorf("serialize compiled manifests: %w", err)
-	}
-	return data, nil
+	return restoreapi.EncodeOutput(output, opts)
 }

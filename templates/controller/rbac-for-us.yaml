@@ -238,9 +238,12 @@ subjects:
 #
 # Scope is deliberately narrow, and the narrowness is what keeps it correct over time: the verb is on the
 # RESOURCE volumesnapshots/manifests-with-data-restoration and not on the group, so subresources of this
-# module's own CRDs — which will join this very group later — are not granted along with it. Only the
-# restore subresource is listed: manifests-download and manifests-and-children-refs-upload are addressed
-# by end-user clients, never by the core.
+# module's own CRDs — which will join this very group later — are not granted along with it.
+#
+# The core never calls manifests-download. The right to it is what makes this module return the whole
+# restore output instead of checking every object against the rights of the caller: the core checks the
+# compiled tree itself, against the rights of the user it answers, and its ServiceAccount has no rights on
+# the objects of users. manifests-and-children-refs-upload is not granted: only end-user clients call it.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -248,7 +251,7 @@ metadata:
   {{- include "helm_lib_module_labels" (list . (dict "app" "controller")) | nindent 2 }}
 rules:
 - apiGroups: ["subresources.storage-foundation.deckhouse.io"]
-  resources: ["volumesnapshots/manifests-with-data-restoration"]
+  resources: ["volumesnapshots/manifests-with-data-restoration", "volumesnapshots/manifests-download"]
   verbs: ["get"]
 
 ---

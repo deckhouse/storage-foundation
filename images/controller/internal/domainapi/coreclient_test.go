@@ -396,6 +396,7 @@ func TestCoreContentClient_DownloadAddressesTheResolvedContent(t *testing.T) {
 // fits hands that diagnosis back, silently, so the sum is what is asserted.
 func TestFacadeTimeouts_FitInsideACallerBudget(t *testing.T) {
 	for name, d := range map[string]time.Duration{
+		"downloadReviewTimeout":  downloadReviewTimeout,
 		"kubeObjectReadTimeout":  kubeObjectReadTimeout,
 		"coreContentCallTimeout": coreContentCallTimeout,
 	} {
@@ -404,11 +405,15 @@ func TestFacadeTimeouts_FitInsideACallerBudget(t *testing.T) {
 		}
 	}
 
-	// The addressed snapshot, the content it names, then the content layer.
-	worst := 2*kubeObjectReadTimeout + coreContentCallTimeout
+	// The rights of the caller, the addressed snapshot, the content it names, then the content layer.
+	worst := downloadReviewTimeout + 2*kubeObjectReadTimeout + coreContentCallTimeout
 	if worst >= facadeCallerBudget {
-		t.Fatalf("the three calls of one request can take %s, which does not fit inside the %s a caller allows",
+		t.Fatalf("the four calls of one request can take %s, which does not fit inside the %s a caller allows",
 			worst, facadeCallerBudget)
+	}
+	if worst >= restorationTimeout || restorationTimeout >= facadeCallerBudget {
+		t.Fatalf("a restoration read is bounded by %s, want more than the %s of the four calls and less than the %s a caller allows",
+			restorationTimeout, worst, facadeCallerBudget)
 	}
 }
 

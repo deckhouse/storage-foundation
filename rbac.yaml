@@ -1006,5 +1006,6 @@ access:
           - subresources.storage-foundation.deckhouse.io
         resources:
           - volumesnapshots/manifests-with-data-restoration
+          - volumesnapshots/manifests-download
         verbs:
           - get

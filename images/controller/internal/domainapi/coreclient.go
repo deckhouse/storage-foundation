@@ -33,12 +33,12 @@ import (
 )
 
 // The facade answers inside a budget its caller allows it, and one request spends that budget on up to
-// three sequential calls: reading the addressed snapshot, reading the content it names, and the call into
-// the snapshot core's content layer. Bounding each of them separately is what keeps a single unresponsive
+// four sequential calls: asking whether the caller may download the manifests, reading the addressed
+// snapshot, reading the content it names, and the call into the snapshot core's content layer. Bounding each of them separately is what keeps a single unresponsive
 // dependency from consuming the whole budget: a caller that times out reports nothing but its own
 // deadline, while a facade that gives up first reports WHICH dependency stalled and on which object.
 //
-// The sum of the three is deliberately below facadeCallerBudget; TestFacadeTimeouts_FitInsideACallerBudget
+// The sum of the four is deliberately below facadeCallerBudget; TestFacadeTimeouts_FitInsideACallerBudget
 // keeps it that way, because raising any single one until the sum no longer fits silently hands the
 // diagnosis back to the caller.
 const (

@@ -18,6 +18,7 @@ package domainapi
 
 import (
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/deckhouse/state-snapshotter/pkg/snapshotsdk/restoreapi"
+	"github.com/deckhouse/state-snapshotter/pkg/snapshotsdk/transform"
 )
 
 // maxManifestsUploadBytes bounds an import upload body. It is a single node's own manifests, never a
@@ -147,7 +149,7 @@ func (h *Handler) handleSubtree(w http.ResponseWriter, r *http.Request, g served
 		if !h.requireMethod(w, r, http.MethodGet) {
 			return
 		}
-		h.handleManifestsWithDataRestoration(w, r, namespace, name)
+		h.handleManifestsWithDataRestoration(w, r, g, namespace, name)
 	case SubresourceManifestsUpload:
 		if !h.requireMethod(w, r, http.MethodPost) {
 			return
@@ -196,7 +198,7 @@ func (h *Handler) handleManifestsDownload(w http.ResponseWriter, r *http.Request
 }
 
 // handleManifestsWithDataRestoration compiles the apply-ready restore output of one VolumeSnapshot.
-func (h *Handler) handleManifestsWithDataRestoration(w http.ResponseWriter, r *http.Request, namespace, name string) {
+func (h *Handler) handleManifestsWithDataRestoration(w http.ResponseWriter, r *http.Request, g servedGroup, namespace, name string) {
 	// The query contract (scope/kind/name/apiVersion and the four ways they can contradict each other) is
 	// the shared one, parsed by the same code the snapshot core's own handler uses, so one query means one
 	// thing on every group that serves this subresource. A VolumeSnapshot is a leaf, which makes
@@ -219,12 +221,36 @@ func (h *Handler) handleManifestsWithDataRestoration(w http.ResponseWriter, r *h
 	opts.SnapshotNamespace = namespace
 	opts.SnapshotName = name
 
-	data, err := h.restore.ManifestsWithDataRestoration(r.Context(), opts)
+	data, err := h.buildRestoration(r.Context(), g, opts)
 	if err != nil {
 		h.writeReadError(w, err)
 		return
 	}
 	h.writeManifests(w, r, data)
+}
+
+// buildRestoration returns the whole output to a caller who may download the manifests of this very
+// snapshot, since such a caller can read everything in it already. For anyone else every object is checked.
+func (h *Handler) buildRestoration(ctx context.Context, g servedGroup, opts transform.Options) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, restorationTimeout)
+	defer cancel()
+
+	review, err := callerAccess(ctx)
+	if errors.Is(err, errNoCaller) {
+		return nil, noCallerError(g.name, opts.SnapshotName)
+	}
+	if err != nil {
+		return nil, err
+	}
+	whole, err := mayDownload(ctx, review, g.name, opts.SnapshotNamespace, opts.SnapshotName)
+	if err != nil {
+		h.log.Error(err, "check the rights of the caller", "namespace", opts.SnapshotNamespace, "name", opts.SnapshotName)
+		return nil, fmt.Errorf("%w: the rights of the caller could not be checked, retry later", transform.ErrUnavailable)
+	}
+	if whole {
+		return h.restore.ManifestsWithDataRestoration(ctx, opts)
+	}
+	return h.restore.ReadableManifests(ctx, opts, review)
 }
 
 // handleManifestsAndChildrenUpload serves the import upload facade: it size-bounds the body, delegates to
@@ -290,6 +316,19 @@ func (h *Handler) writeReadError(w http.ResponseWriter, err error) {
 		return
 	}
 	restoreapi.WriteError(w, err)
+}
+
+// readErrorStatus is the status writeReadError answers err with.
+func readErrorStatus(err error) (code int, reason string) {
+	var relayed *coreStatusError
+	if errors.As(err, &relayed) {
+		return relayed.code, relayed.reason
+	}
+	var decided *facadeStatusError
+	if errors.As(err, &decided) {
+		return decided.code, decided.reason
+	}
+	return restoreapi.HTTPStatusForError(err)
 }
 
 // writeUploadError answers a failed upload. It shares writeReadError's ordering; it differs only in the

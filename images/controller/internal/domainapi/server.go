@@ -36,6 +36,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -81,6 +82,11 @@ func AddToManager(mgr ctrl.Manager, cfg *config.Options, log logr.Logger) error 
 		return fmt.Errorf("build the aggregated API server's uncached reader: %w", err)
 	}
 
+	kinds, err := discovery.NewDiscoveryClientForConfig(facadeReaderConfig(mgr.GetConfig()))
+	if err != nil {
+		return fmt.Errorf("build the aggregated API server's discovery client: %w", err)
+	}
+
 	core, err := NewCoreContentClient(mgr.GetConfig())
 	if err != nil {
 		return err
@@ -90,7 +96,7 @@ func AddToManager(mgr ctrl.Manager, cfg *config.Options, log logr.Logger) error 
 		cfg.AggregationAPIAddr,
 		cfg.AggregationAPITLSCertFile,
 		cfg.AggregationAPITLSKeyFile,
-		NewRestoreService(reader, core, log),
+		NewRestoreService(reader, core, namespacedResources(kinds), log),
 		NewUploadFacade(reader, core, log),
 		log,
 	)
