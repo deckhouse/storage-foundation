@@ -41,13 +41,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	"github.com/deckhouse/sds-common-lib/fs/real"
 	"github.com/deckhouse/sds-common-lib/logger"
 	api "github.com/deckhouse/storage-foundation/api/v1alpha1"
 	"github.com/deckhouse/storage-foundation/common"
 	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/config"
 	importfilesystem "github.com/deckhouse/storage-foundation/images/data-exporter/internal/import_filesystem"
 	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/repository"
+	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/test"
 )
 
 const (
@@ -122,7 +122,7 @@ func newClient(t *testing.T, state common.ServerState, funcs interceptor.Funcs) 
 func newHandlerWithClient(t *testing.T, root string, client *repository.Client) http.Handler {
 	t.Helper()
 
-	handler, err := importfilesystem.NewImportFilesystemHandler(real.GetOS(), root, logger.NewNop(), client, newConfig(), client)
+	handler, err := importfilesystem.NewImportFilesystemHandler(root, logger.NewNop(), client, newConfig(), client)
 	require.NoError(t, err)
 
 	return handler
@@ -330,7 +330,7 @@ func TestNewImportFilesystemHandlerRefusesUnusableRoot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			client := newClient(t, "", interceptor.Funcs{})
 
-			handler, err := importfilesystem.NewImportFilesystemHandler(real.GetOS(), tc.path, logger.NewNop(), client, newConfig(), client)
+			handler, err := importfilesystem.NewImportFilesystemHandler(tc.path, logger.NewNop(), client, newConfig(), client)
 
 			require.ErrorContains(t, err, tc.wantErr)
 			require.Nil(t, handler)
@@ -343,7 +343,7 @@ func TestNewImportFilesystemHandlerFailsWithoutDataImport(t *testing.T) {
 	require.NoError(t, api.AddToScheme(scheme))
 	client := &repository.Client{Client: fake.NewClientBuilder().WithScheme(scheme).Build()}
 
-	handler, err := importfilesystem.NewImportFilesystemHandler(real.GetOS(), t.TempDir(), logger.NewNop(), client, newConfig(), client)
+	handler, err := importfilesystem.NewImportFilesystemHandler(t.TempDir(), logger.NewNop(), client, newConfig(), client)
 
 	require.True(t, apierrors.IsNotFound(err), "err=%v", err)
 	require.Nil(t, handler)
@@ -807,4 +807,96 @@ func TestPutReplacesExistingFileOfOtherSize(t *testing.T) {
 			requireNotExist(t, final+".tempupload")
 		})
 	}
+}
+
+func TestSymlinkInPathIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		link   string
+		target func(tree importTree) string
+		path   string
+	}{
+		{name: "absolute link in the middle", link: "link", target: func(tree importTree) string { return filepath.Join(tree.top, "x") }, path: "link/outer_file"},
+		{name: "relative link in the middle", link: "link", target: func(importTree) string { return ".." }, path: "link/new/file"},
+		{name: "link to a directory of the volume", link: "link", target: func(importTree) string { return "dir" }, path: "link/file"},
+		{name: "link at the end", link: "file", target: func(importTree) string { return "../outer_file" }, path: "file"},
+		{name: "dangling link at the end", link: "file", target: func(importTree) string { return "../new_file" }, path: "file"},
+		{name: "link in place of the temporary file", link: "file.tempupload", target: func(importTree) string { return "../outer_file" }, path: "file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tree := newImportTree(t)
+			target := tc.target(tree)
+			link := filepath.Join(tree.root, tc.link)
+			require.NoError(t, os.Symlink(target, link))
+			handler := newHandler(t, tree.root)
+
+			// The offset is the size of the link, so a resumed upload would go on to open it.
+			for _, offset := range []int{0, len(target)} {
+				rr := serve(handler, newChunk(tc.path, offset, offset+4, "data"))
+				require.Equal(t, http.StatusBadRequest, rr.Code, "body=%q", rr.Body.String())
+			}
+			rr := serve(handler, newRequest(http.MethodHead, tc.path))
+			require.Equal(t, http.StatusBadRequest, rr.Code)
+			require.Empty(t, rr.Header().Get("X-Next-Offset"))
+
+			got, err := os.Readlink(link)
+			require.NoError(t, err)
+			require.Equal(t, target, got)
+			entries, err := os.ReadDir(filepath.Join(tree.root, "dir"))
+			require.NoError(t, err)
+			require.Empty(t, entries)
+			tree.requireNothingWrittenOutsideRoot(t)
+			requireFileContent(t, filepath.Join(tree.top, "x", "outer_file"), string(make([]byte, outerFileSize)))
+		})
+	}
+}
+
+// The checks pass on the real entry and the write meets a symlink that has replaced it.
+func TestPutWritesNothingOutsideRootWhileEntriesAreReplaced(t *testing.T) {
+	t.Run("directory", func(t *testing.T) {
+		tree := newImportTree(t)
+		evil := filepath.Join(tree.root, "evil")
+		require.NoError(t, os.Symlink(filepath.Join(tree.top, "x"), evil))
+		handler := newHandler(t, tree.root)
+
+		i := 0
+		test.WhileSwapping(t, filepath.Join(tree.root, "dir"), evil, func() {
+			i++
+			serve(handler, newChunk("dir/new"+strconv.Itoa(i)+"/file", 0, 4, "data"))
+		})
+
+		tree.requireNothingWrittenOutsideRoot(t)
+	})
+
+	t.Run("temporary file", func(t *testing.T) {
+		tree := newImportTree(t)
+		outer := filepath.Join(tree.top, "x", "outer_file")
+		temp := filepath.Join(tree.root, "file.tempupload")
+		evil := filepath.Join(tree.root, "evil")
+		require.NoError(t, os.WriteFile(temp, []byte("da"), 0o640))
+		require.NoError(t, os.Symlink(outer, evil))
+		handler := newHandler(t, tree.root)
+
+		test.WhileSwapping(t, temp, evil, func() {
+			// The total is never reached, so the temporary file stays in place.
+			fi, err := os.Lstat(temp)
+			require.NoError(t, err)
+			if fi.Mode().IsRegular() {
+				serve(handler, newChunk("file", int(fi.Size()), 1<<30, "data"))
+			}
+		})
+
+		requireFileContent(t, outer, string(make([]byte, outerFileSize)))
+		tree.requireNothingWrittenOutsideRoot(t)
+	})
+}
+
+func TestImportToFilesystemRoot(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "dir", "file")
+	handler := newHandler(t, "/")
+
+	rr := serve(handler, newChunk(name, 0, 4, "data"))
+
+	require.Equal(t, http.StatusCreated, rr.Code, "body=%q", rr.Body.String())
+	requireFileContent(t, name, "data")
 }

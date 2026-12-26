@@ -20,9 +20,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
+	iofs "io/fs"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +34,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"github.com/deckhouse/sds-common-lib/fs/failer"
@@ -38,58 +43,81 @@ import (
 	"github.com/deckhouse/storage-foundation/common"
 	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/authorization"
 	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/config"
+	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/export_filesystem"
 	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/mock"
 	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/ttl_control"
+	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/volumeroot"
 )
 
-func createFsFuzzTest(t assert.TestingT) *fake.OS {
-	// FS mock
-	// /
-	// ├── block
-	// ├── sharedir <- share this
-	// │   ├── dir
-	// │   │   ├── nested_dir (empty)
-	// │   │   ├── nested_file
-	// │   │   └── nested_link -> ../file
-	// │   ├── dir_link -> /outer_dir
-	// │   ├── file
-	// │   └── file_link -> /foo/bar
-	// ├── outer_dir
-	// │   └── file
-	// └── outer_file
+func createBlockFuzzTest(t assert.TestingT) *fake.OS {
 	fsys, err := fake.NewBuilder("/").
 		WithFileAtPath("block", os.ModeDevice, fake.RWContentFromString("fake_device_content")).
-		WithFileAtPath("sharedir", os.ModeDir).
-		WithFileAtPath("sharedir/dir", os.ModeDir).
-		WithFileAtPath("sharedir/dir/nested_dir", os.ModeDir|0o750).
-		WithFileAtPath("sharedir/dir/nested_file", os.FileMode(0o664), fake.RWContentFromString("nested_file")).
-		WithFileAtPath("sharedir/dir/nested_link", os.ModeSymlink|0o664, fake.LinkReader{Target: "../file"}).
-		WithFileAtPath("sharedir/dir_link", os.ModeSymlink, fake.LinkReader{Target: "/outer_dir"}).
-		WithFileAtPath("sharedir/file", os.FileMode(0o664), fake.RWContentFromString("file")).
-		WithFileAtPath("sharedir/file_link", os.ModeSymlink, fake.LinkReader{Target: "/foo/bar"}).
-		WithFileAtPath("outer_dir", os.ModeDir).
-		WithFileAtPath("outer_dir/file", os.FileMode(0o664)).
-		WithFileAtPath("outer_file", os.FileMode(0o664)).
 		Build()
 	assert.NoError(t, err)
-
-	// The old mock applied one DefaultSys to every file; ownership is per entry now.
-	for _, path := range []string{
-		"block",
-		"sharedir", "sharedir/dir", "sharedir/dir/nested_dir", "sharedir/dir/nested_file",
-		"sharedir/dir/nested_link", "sharedir/dir_link", "sharedir/file", "sharedir/file_link",
-		"outer_dir", "outer_dir/file", "outer_file",
-	} {
-		assert.NoError(t, fsys.Chown(path, fuzzUID, fuzzGID))
-	}
 
 	return fsys
 }
 
-const (
-	fuzzUID = 456
-	fuzzGID = 123
-)
+// createFsFuzzTest returns the directory to export:
+//
+//	dir
+//	├── nested_dir (empty)
+//	├── nested_file
+//	└── nested_link -> ../file
+//	dir_link -> ../outer_dir
+//	file
+//	file_link -> /foo/bar
+func createFsFuzzTest(f *testing.F) string {
+	top := f.TempDir()
+	root := filepath.Join(top, "sharedir")
+	require.NoError(f, os.MkdirAll(filepath.Join(root, "dir", "nested_dir"), 0o750))
+	require.NoError(f, os.WriteFile(filepath.Join(root, "dir", "nested_file"), []byte("nested_file"), 0o640))
+	require.NoError(f, os.Symlink("../file", filepath.Join(root, "dir", "nested_link")))
+	require.NoError(f, os.Symlink("../outer_dir", filepath.Join(root, "dir_link")))
+	require.NoError(f, os.WriteFile(filepath.Join(root, "file"), []byte("file"), 0o640))
+	require.NoError(f, os.Symlink("/foo/bar", filepath.Join(root, "file_link")))
+	require.NoError(f, os.Mkdir(filepath.Join(top, "outer_dir"), 0o750))
+	require.NoError(f, os.WriteFile(filepath.Join(top, "outer_dir", "file"), []byte("outer"), 0o640))
+
+	return root
+}
+
+var errInjected = errors.New("injected failure")
+
+// failingVolume makes operations of the filesystem export fail at random.
+type failingVolume struct {
+	export_filesystem.Volume
+	rand        *rand.Rand
+	probability float64
+}
+
+func (v *failingVolume) shouldFail() bool { return v.rand.Float64() < v.probability }
+
+func (v *failingVolume) LstatNoSymlinks(name string) (iofs.FileInfo, error) {
+	if v.shouldFail() {
+		return nil, errInjected
+	}
+	return v.Volume.LstatNoSymlinks(name)
+}
+
+func (v *failingVolume) OpenChecked(name string, flag int, fi iofs.FileInfo) (*os.File, error) {
+	if v.shouldFail() {
+		return nil, errInjected
+	}
+	f, err := v.Volume.OpenChecked(name, flag, fi)
+	if err == nil && v.shouldFail() {
+		// Every operation on the returned file fails.
+		_ = f.Close()
+	}
+	return f, err
+}
+
+func (v *failingVolume) Readlink(name string) (string, error) {
+	if v.shouldFail() {
+		return "", errInjected
+	}
+	return v.Volume.Readlink(name)
+}
 
 func createRequest(
 	t *testing.T,
@@ -189,8 +217,10 @@ func FuzzHandler(f *testing.F) {
 		DataManagerTargetName:      "de-name",
 	}
 
-	fsys := createFsFuzzTest(f)
+	fsys := createBlockFuzzTest(f)
 	logger := logger.NewNop()
+	volume, err := volumeroot.Open(createFsFuzzTest(f))
+	require.NoError(f, err)
 
 	f.Fuzz(func(t *testing.T, authType string, basicCreds string, bearerToken string, wrongAuth string, rawURL string, methodIdx int, body []byte, failSeed int64, failProb byte) {
 		iteration := func(t *testing.T) {
@@ -199,12 +229,12 @@ func FuzzHandler(f *testing.F) {
 			// Construction itself touches the filesystem, so an injected failure there is a
 			// legitimate outcome and ends the iteration rather than failing the test.
 			probability := float64(failProb) / 255.0
+			exportFS := export_filesystem.NewVolumeExporter(&failingVolume{
+				Volume:      volume,
+				rand:        rand.New(rand.NewSource(failSeed)),
+				probability: probability,
+			}, logger)
 			failing := failer.NewOS(fsys, failer.NewProbabilityFailer(failSeed, probability))
-
-			exportFS, err := NewExporterHandler(failing, "/sharedir", config.VolumeModeFilesystem, logger)
-			if err != nil {
-				return
-			}
 
 			exportBlock, err := NewExporterHandler(failing, "/block", config.VolumeModeBlock, logger)
 			if err != nil {

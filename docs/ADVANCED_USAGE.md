@@ -558,7 +558,7 @@ above. Authentication and authorization errors can also be returned before a req
 | Block export (GET, HEAD) | `400` | Invalid block device path |
 | Block export (GET, HEAD) | `405` | Method other than GET or HEAD |
 | Block export (GET, HEAD) | `500` | Internal error |
-| Filesystem import (PUT, HEAD, POST) | `400` | Missing required PUT header (listed in `missingHeaders` of the JSON body), invalid header value, or HEAD request to a directory |
+| Filesystem import (PUT, HEAD, POST) | `400` | Missing required PUT header (listed in `missingHeaders` of the JSON body), invalid header value, HEAD request to a directory, or a symbolic link in the path |
 | Filesystem import (PUT, HEAD, POST to the data endpoint) | `403` | Import already completed |
 | Filesystem import (HEAD) | `404` | File not found |
 | Filesystem import (PUT, HEAD, POST) | `405` | Method other than PUT, HEAD, or POST |

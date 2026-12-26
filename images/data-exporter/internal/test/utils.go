@@ -21,9 +21,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"golang.org/x/sys/unix"
 )
 
 func AssertHeader(t *testing.T, response *http.Response, name string, expected string) {
@@ -56,5 +59,50 @@ func AssertFileContent(t *testing.T, reader io.ReadCloser, expected []byte) {
 
 	if !bytes.Equal(buf[:n], expected) {
 		t.Error("Invalid buffer content")
+	}
+}
+
+// WhileSwapping calls fn again and again while another goroutine keeps exchanging the entries a and b.
+func WhileSwapping(t *testing.T, a, b string, fn func()) {
+	t.Helper()
+
+	exchange := func() error {
+		return unix.Renameat2(unix.AT_FDCWD, a, unix.AT_FDCWD, b, unix.RENAME_EXCHANGE)
+	}
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	var swaps atomic.Int64
+	go func() {
+		for ; ; swaps.Add(1) {
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+			if err := exchange(); err != nil {
+				done <- err
+				return
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		if err := <-done; err != nil {
+			t.Errorf("exchange %s and %s: %v", a, b, err)
+		}
+	}()
+
+	// Calls that ran between two exchanges prove nothing, so only those that overlapped one count.
+	overlapped := 0
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline) || overlapped < 100; {
+		if time.Now().After(deadline.Add(time.Minute)) {
+			t.Fatalf("only %d calls overlapped an exchange", overlapped)
+		}
+		before := swaps.Load()
+		fn()
+		if swaps.Load() != before {
+			overlapped++
+		}
 	}
 }

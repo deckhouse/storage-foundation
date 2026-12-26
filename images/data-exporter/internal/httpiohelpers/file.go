@@ -75,20 +75,16 @@ func ParseFileAttributes(r *http.Request) (perm *uint32, uid, gid int, err error
 	return perm, uid, gid, nil
 }
 
-func SetFileAttributes(absPath string, perm fs.FileMode, uid, gid int, mtime time.Time) error {
+// SetFileAttributes works on the open file, so the path cannot be redirected to another one.
+func SetFileAttributes(f *os.File, perm fs.FileMode, uid, gid int) error {
 	if perm != 0 {
-		if err := os.Chmod(absPath, perm); err != nil {
+		if err := f.Chmod(perm); err != nil {
 			return errInvalidPermissionsOctalNumber
 		}
 	}
 	if uid >= 0 && gid >= 0 {
-		if err := os.Chown(absPath, uid, gid); err != nil {
+		if err := f.Chown(uid, gid); err != nil {
 			return errInvalidUID
-		}
-	}
-	if !mtime.IsZero() {
-		if err := os.Chtimes(absPath, time.Time{}, mtime); err != nil {
-			return errInvalidModTime
 		}
 	}
 	return nil

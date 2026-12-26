@@ -26,15 +26,16 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
 
-	d8fs "github.com/deckhouse/sds-common-lib/fs"
 	"github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/httpiohelpers"
+	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/volumeroot"
 )
 
 const dirListChunkSize = 10
@@ -77,38 +78,30 @@ type attributesMask struct {
 	hashMd5 bool
 }
 
+// Volume is the part of volumeroot.Root the export needs. Tests wrap it to inject failures.
+type Volume interface {
+	LstatNoSymlinks(name string) (fs.FileInfo, error)
+	OpenChecked(name string, flag int, fi fs.FileInfo) (*os.File, error)
+	Readlink(name string) (string, error)
+}
+
 type FilesystemExporter struct {
-	Root   string
-	fs     d8fs.OS
+	root   Volume
 	logger logger.Logger
 }
 
-func NewFilesystemExporter(fsys d8fs.OS, root string, logger logger.Logger) (*FilesystemExporter, error) {
-	// Cleaned once, here, so every later comparison against it is against one canonical form. A root
-	// carrying a trailing separator would make the containment check in resolvePath compare against
-	// "/mnt/data//", which no resolved path has as a prefix.
-	root = filepath.Clean(root)
-
-	err := checkIsDir(fsys, root)
+func NewFilesystemExporter(root string, logger logger.Logger) (*FilesystemExporter, error) {
+	volume, err := volumeroot.Open(root)
 	if err != nil {
 		logger.Error("Failed to initialize file system exporter", "error", err)
 		return nil, err
 	}
 
-	return &FilesystemExporter{root, fsys, logger}, nil
+	return NewVolumeExporter(volume, logger), nil
 }
 
-func checkIsDir(fsys d8fs.OS, path string) error {
-	fi, err := fsys.Lstat(path)
-	if err != nil {
-		return err
-	}
-
-	if !fi.IsDir() {
-		return errors.New("not a directory")
-	}
-
-	return nil
+func NewVolumeExporter(volume Volume, logger logger.Logger) *FilesystemExporter {
+	return &FilesystemExporter{volume, logger}
 }
 
 func (d *FilesystemExporter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -153,73 +146,27 @@ func getRequestedAttributes(url *url.URL) attributesMask {
 	return mask
 }
 
-// Validates that path doesn't escape the root directory and doesn't have symlinks
-// Returns absolute path and file info
+// resolvePath returns the name of the requested file inside the root and its info. Symlinks are never
+// followed: one in the middle of the path is an error, one at the end is served as a symlink.
+//
+// The path arrives relative and already decoded, because the handler is mounted behind
+// http.StripPrefix: "file", "dir/nested_file" or "../../etc/passwd".
 func (d *FilesystemExporter) resolvePath(urlPath string) (string, fs.FileInfo, error) {
-	// Notes
-	// - Prevent ".." escaping from the root
-	// - We don't follow symlinks neither at  the end of the path nor in the middle of the path
-	//   because filesystem exporter doesn't need it
-	// - We don't care directory renaming attack because user has no access to the
-	//   storage-foundation container
+	name := volumeroot.Name(urlPath)
 
-	// The path arrives RELATIVE, and that is the whole reason this function must root it itself.
-	// The handler is mounted behind http.StripPrefix, which removes the served prefix from
-	// r.URL.Path — so what gets here is "file", "dir/nested_file" or, from a caller that asked for
-	// it, "../../etc/passwd". filepath.Clean does not remove leading ".." from a relative path
-	// (that would change its meaning), so cleaning such a path leaves the escape intact and the
-	// Join below walks out of the volume.
-	//
-	// Rooting it first is what makes Clean do the work the old comment claimed it already did:
-	// Clean("/" + "../../etc/passwd") is "/etc/passwd", because ".." at the top of an ABSOLUTE path
-	// has nowhere to go. Every remaining segment is then inside the volume by construction.
-	//
-	// Note what this does NOT rely on: that a ".." ever reaches here in a recognisable form. It
-	// does not — the same request spelled ..%2F..%2F or %2e%2e%2f%2e%2e%2f arrives already decoded,
-	// and http.ServeMux only collapses the forms that are literal in the ESCAPED path. So this is
-	// not a filter over spellings, which would have to enumerate them; it is a statement that the
-	// result is under the root whatever the input was.
-	path := filepath.Clean("/" + urlPath)
-	segments := strings.Split(path, "/") // NOTE: safely use "/" because path is from URL
-
-	// Inspect path segment by segment to check no symlinks occure
-	prefix := d.Root
-	var fi fs.FileInfo
-	for i, segment := range segments {
-		var err error
-
-		prefix = filepath.Join(prefix, segment)
-		fi, err = d.fs.Lstat(prefix)
-
-		if err != nil {
-			return "", nil, err
-		}
-
-		isLastSegment := i == len(segments)-1
-		if !isLastSegment && isSymlink(fi.Mode()) {
-			return "", nil, &httpiohelpers.HTTPError{Err: fmt.Errorf("symlink is not allowed, symlink=%s, path=%s", prefix, urlPath), Status: http.StatusBadRequest}
-		}
+	fi, err := d.root.LstatNoSymlinks(name)
+	if errors.Is(err, volumeroot.ErrSymlink) {
+		return "", nil, &httpiohelpers.HTTPError{Err: err, Status: http.StatusBadRequest}
+	}
+	if err != nil {
+		return "", nil, err
 	}
 
-	// We've already get file info, so let caller reuse it
-	resolved := filepath.Join(d.Root, path)
-
-	// A second, independent check on the result rather than on the input. The rooting above is
-	// what prevents the escape; this catches the case where a later change reintroduces one, and it
-	// costs a string comparison. A guard that can only ever fire on a bug is worth having when what
-	// it guards is "serve any file the exporter can read".
-	if resolved != d.Root && !strings.HasPrefix(resolved, d.Root+string(filepath.Separator)) {
-		return "", nil, &httpiohelpers.HTTPError{
-			Err:    fmt.Errorf("resolved path escapes the export root, path=%s", urlPath),
-			Status: http.StatusBadRequest,
-		}
-	}
-
-	return resolved, fi, nil
+	return name, fi, nil
 }
 
 // Common request processing for HEAD and GET
-func (d *FilesystemExporter) prepareHead(w http.ResponseWriter, r *http.Request, requestedType ItemType) (string, error) {
+func (d *FilesystemExporter) prepareHead(w http.ResponseWriter, r *http.Request, requestedType ItemType) (string, fs.FileInfo, error) {
 	var pathErr *fs.PathError
 	var httpErr *httpiohelpers.HTTPError
 
@@ -227,26 +174,26 @@ func (d *FilesystemExporter) prepareHead(w http.ResponseWriter, r *http.Request,
 
 	switch {
 	case errors.As(err, &pathErr):
-		return "", &httpiohelpers.HTTPError{Err: fmt.Errorf("file not found %w", err), Status: http.StatusNotFound}
+		return "", nil, &httpiohelpers.HTTPError{Err: fmt.Errorf("file not found %w", err), Status: http.StatusNotFound}
 	case errors.As(err, &httpErr):
-		return "", err
+		return "", nil, err
 	case err != nil:
-		return "", err
+		return "", nil, err
 	}
 
 	if err := d.validateFileType(fi, requestedType); err != nil {
-		return "", err
+		return "", nil, err
 	}
 
 	if err := d.writeRequiredHeaders(w, path, fi); err != nil {
-		return "", err
+		return "", nil, err
 	}
 
 	if err := d.writeAttributes(w, r, path, fi); err != nil {
-		return "", err
+		return "", nil, err
 	}
 
-	return path, nil
+	return path, fi, nil
 }
 
 func (d *FilesystemExporter) validateFileType(fi fs.FileInfo, requestedType ItemType) error {
@@ -282,7 +229,7 @@ func (d *FilesystemExporter) writeRequiredHeaders(w http.ResponseWriter, path st
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fname}))
 	case isSymlink(fi.Mode()):
 		// Symlink-specific headers
-		target, err := d.fs.ReadLink(path)
+		target, err := d.root.Readlink(path)
 		if err != nil {
 			return fmt.Errorf("failed to read symlink target: %v", err)
 		}
@@ -358,7 +305,7 @@ func (d *FilesystemExporter) prepareAttributesMd5(attrs map[string]any, path str
 		return nil
 	}
 
-	f, err := d.fs.Open(path)
+	f, err := d.root.OpenChecked(path, os.O_RDONLY, fi)
 	if err != nil {
 		d.logger.Error("failed to open file to calc checksum:", "error", err)
 		return err
@@ -380,7 +327,7 @@ func (d *FilesystemExporter) prepareAttributesMd5(attrs map[string]any, path str
 func (d *FilesystemExporter) HandleHeadMethod(w http.ResponseWriter, r *http.Request, requestedType ItemType) error {
 	var httpErr *httpiohelpers.HTTPError
 
-	_, err := d.prepareHead(w, r, requestedType)
+	_, _, err := d.prepareHead(w, r, requestedType)
 	if errors.As(err, &httpErr) {
 		return err
 	} else if err != nil {
@@ -394,7 +341,7 @@ func (d *FilesystemExporter) HandleHeadMethod(w http.ResponseWriter, r *http.Req
 func (d *FilesystemExporter) HandleGetMethod(w http.ResponseWriter, r *http.Request, requestedType ItemType) error {
 	var httpErr *httpiohelpers.HTTPError
 
-	path, err := d.prepareHead(w, r, requestedType)
+	path, fi, err := d.prepareHead(w, r, requestedType)
 	if errors.As(err, &httpErr) {
 		return err
 	} else if err != nil {
@@ -402,17 +349,9 @@ func (d *FilesystemExporter) HandleGetMethod(w http.ResponseWriter, r *http.Requ
 		return err
 	}
 
-	fi, err := d.fs.Lstat(path)
-	if err != nil {
-		// We've already got stat of the file, so file exists. Therefore, any subsequeny
-		// file errors are considered as internal server error
-		d.logger.Error("failed to get file info", "err", err)
-		return err
-	}
-
 	switch {
 	case fi.Mode().IsDir():
-		err := d.listDir(w, r, path)
+		err := d.listDir(w, r, path, fi)
 		if err != nil {
 			d.logger.Error("failed to list dir", "error", err)
 			return err
@@ -429,7 +368,7 @@ func (d *FilesystemExporter) HandleGetMethod(w http.ResponseWriter, r *http.Requ
 }
 
 func (d *FilesystemExporter) sendFile(w http.ResponseWriter, r *http.Request, path string, fi fs.FileInfo) error {
-	file, err := d.fs.Open(path)
+	file, err := d.root.OpenChecked(path, os.O_RDONLY, fi)
 	if err != nil {
 		d.logger.Error("failed to open file to serve", "error", err)
 		return err
@@ -441,8 +380,8 @@ func (d *FilesystemExporter) sendFile(w http.ResponseWriter, r *http.Request, pa
 	return nil
 }
 
-func (d *FilesystemExporter) listDir(w http.ResponseWriter, r *http.Request, path string) error {
-	dir, err := d.fs.Open(path)
+func (d *FilesystemExporter) listDir(w http.ResponseWriter, r *http.Request, path string, fi fs.FileInfo) error {
+	dir, err := d.root.OpenChecked(path, os.O_RDONLY, fi)
 	if err != nil {
 		d.logger.Error("failed to open dir to list", "error", err)
 		return err
@@ -517,15 +456,12 @@ func (d *FilesystemExporter) resolveItem(path string, entry fs.DirEntry, attribu
 		return Item{}, err
 	}
 
-	escapedPath, err := d.getFileURI(path, fileInfo)
-	if err != nil {
-		return Item{}, err
-	}
+	escapedPath := getFileURI(path, fileInfo)
 
 	switch {
 	case isSymlink(fileInfo.Mode()):
 		itemType := link
-		targetPath, err := d.fs.ReadLink(path)
+		targetPath, err := d.root.Readlink(path)
 		if err != nil {
 			// TODO: why do we consider this situaltion as not error?
 			itemType = linkErr
@@ -567,21 +503,15 @@ func (d *FilesystemExporter) resolveItem(path string, entry fs.DirEntry, attribu
 	return item, nil
 }
 
-func (d *FilesystemExporter) getFileURI(path string, fi fs.FileInfo) (string, error) {
-	relPath, err := filepath.Rel(d.Root, path)
-	if err != nil {
-		d.logger.Error("Failed to convert absolute path to relative", "path", path, "base", d.Root, "error", err)
-		return "", err
-	}
-
-	pathURL := url.URL{Path: relPath}
+func getFileURI(path string, fi fs.FileInfo) string {
+	pathURL := url.URL{Path: path}
 	escapedPath := pathURL.EscapedPath()
 
 	if fi.IsDir() {
 		escapedPath += "/"
 	}
 
-	return escapedPath, nil
+	return escapedPath
 }
 
 func isSymlink(fi fs.FileMode) bool {

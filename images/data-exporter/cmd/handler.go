@@ -116,7 +116,7 @@ func NewExporterHandler(fsys fs.OS, path string, mode config.VolumeMode, logger 
 	case config.VolumeModeBlock:
 		return export_block.NewBlockExporter(fsys, path, logger)
 	case config.VolumeModeFilesystem:
-		return export_filesystem.NewFilesystemExporter(fsys, path, logger)
+		return export_filesystem.NewFilesystemExporter(path, logger)
 	default:
 		return nil, fmt.Errorf("invalid program argument, mode %v", mode)
 	}
@@ -127,7 +127,7 @@ func NewImportHandler(fsys fs.OS, path string, mode config.VolumeMode, logger lo
 	case config.VolumeModeBlock:
 		return importblock.NewImportBlockHandler(fsys, path, logger, client, cfg, repository)
 	case config.VolumeModeFilesystem:
-		return importfilesystem.NewImportFilesystemHandler(fsys, path, logger, client, cfg, repository)
+		return importfilesystem.NewImportFilesystemHandler(path, logger, client, cfg, repository)
 	default:
 		return nil, fmt.Errorf("invalid program argument, mode %v", mode)
 	}

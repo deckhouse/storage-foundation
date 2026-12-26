@@ -19,20 +19,23 @@ package importfilesystem
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
-	"github.com/deckhouse/sds-common-lib/fs"
 	"github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/common"
 	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/config"
 	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/httpiohelpers"
 	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/repository"
+	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/volumeroot"
 )
 
 var (
@@ -41,13 +44,14 @@ var (
 )
 
 const (
+	tempSuffix = ".tempupload"
+
 	defaultDirPerm  = os.FileMode(0o750)
 	defaultFilePerm = os.FileMode(0o640)
 )
 
 type ImportFilesystemHandler struct {
-	fs           fs.OS
-	path         string
+	root         *volumeroot.Root
 	logger       logger.Logger
 	mu           *sync.Mutex
 	isWriting    bool
@@ -57,7 +61,7 @@ type ImportFilesystemHandler struct {
 	isServiceOff bool
 }
 
-func NewImportFilesystemHandler(fsys fs.OS, path string, logger logger.Logger, client *repository.Client, cfg *config.Config, repository *repository.Client) (*ImportFilesystemHandler, error) {
+func NewImportFilesystemHandler(path string, logger logger.Logger, client *repository.Client, cfg *config.Config, repository *repository.Client) (*ImportFilesystemHandler, error) {
 	isServiceOff, err := client.CheckIsServiceAvailable(context.Background(), cfg.URLOpt.DataManagerNamespace, cfg.DataManagerName)
 	if err != nil {
 		logger.Error("failed to check if service is available", "error", err)
@@ -70,17 +74,19 @@ func NewImportFilesystemHandler(fsys fs.OS, path string, logger logger.Logger, c
 		return nil, errPathMustBeAbsolute
 	}
 
-	if err := checkIsDir(fsys, cleanPath); err != nil {
+	root, err := volumeroot.Open(cleanPath)
+	if err != nil {
 		logger.Error("Failed to initialize filesystem importer", "path", cleanPath, "error", err)
 		return nil, err
 	}
 
-	if _, err := fsys.ReadDir(cleanPath); err != nil {
+	if _, err := fs.ReadDir(root.FS(), "."); err != nil {
+		_ = root.Close()
 		logger.Error("Failed to read directory", "path", cleanPath, "error", err)
 		return nil, err
 	}
 
-	return &ImportFilesystemHandler{fsys, cleanPath, logger, &sync.Mutex{}, false, client, cfg, repository, isServiceOff}, nil
+	return &ImportFilesystemHandler{root, logger, &sync.Mutex{}, false, client, cfg, repository, isServiceOff}, nil
 }
 
 func (h *ImportFilesystemHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -140,17 +146,17 @@ func (h *ImportFilesystemHandler) CreateFile(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	absPath, err := h.resolvePath(r.URL.Path)
+	name, err := h.resolvePath(r.URL.Path)
 	if err != nil {
 		h.logger.Error("refused upload path", "path", r.URL.Path, "error", err)
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	tempPath := absPath + ".tempupload"
-	parentDir := filepath.Dir(absPath)
+	tempName := name + tempSuffix
+	parentDir := filepath.Dir(name)
 
-	if err := h.fs.MkdirAll(parentDir, defaultDirPerm); err != nil {
-		if !os.IsExist(err) {
+	if parentDir != "." {
+		if err := h.root.MkdirAll(parentDir, defaultDirPerm); err != nil {
 			h.logger.Error("failed to create parent directories", "dir", parentDir, "error", err)
 			http.Error(w, "failed to create parent directories", http.StatusInternalServerError)
 			return
@@ -160,13 +166,13 @@ func (h *ImportFilesystemHandler) CreateFile(w http.ResponseWriter, r *http.Requ
 	// Check if target file exists
 	var exists bool
 	var finalSize int64
-	if fi, err := h.fs.Lstat(absPath); err == nil {
+	if fi, err := h.root.Lstat(name); err == nil {
 		exists = true
 		finalSize = fi.Size()
 	} else if os.IsNotExist(err) {
 		exists = false
 	} else {
-		h.logger.Error("failed to stat file path", "path", absPath, "error", err)
+		h.logger.Error("failed to stat file path", "path", name, "error", err)
 		http.Error(w, "failed to check file", http.StatusInternalServerError)
 		return
 	}
@@ -174,7 +180,7 @@ func (h *ImportFilesystemHandler) CreateFile(w http.ResponseWriter, r *http.Requ
 	// Check if file is fully uploaded
 	isUploaded := exists && expectedTotal >= 0 && finalSize == expectedTotal
 	if isUploaded {
-		h.logger.Info("file already exists", "path", absPath, "size", finalSize)
+		h.logger.Info("file already exists", "path", name, "size", finalSize)
 		http.Error(w, http.StatusText(http.StatusConflict), http.StatusConflict)
 		return
 	}
@@ -187,13 +193,15 @@ func (h *ImportFilesystemHandler) CreateFile(w http.ResponseWriter, r *http.Requ
 	// Check if temporary file exists
 	var tempExists bool
 	var currentSize int64
-	if fi, err := h.fs.Lstat(tempPath); err == nil {
+	var tempInfo os.FileInfo
+	if fi, err := h.root.Lstat(tempName); err == nil {
 		tempExists = true
+		tempInfo = fi
 		currentSize = fi.Size()
 	} else if os.IsNotExist(err) {
 		tempExists = false
 	} else {
-		h.logger.Error("failed to stat temporary file path", "path", tempPath, "error", err)
+		h.logger.Error("failed to stat temporary file path", "path", tempName, "error", err)
 		http.Error(w, "failed to check temporary file", http.StatusInternalServerError)
 		return
 	}
@@ -201,24 +209,29 @@ func (h *ImportFilesystemHandler) CreateFile(w http.ResponseWriter, r *http.Requ
 	var f *os.File
 	if !tempExists {
 		if offset != 0 {
-			h.logger.Info("upload offset mismatch", "path", absPath, "offset", offset)
+			h.logger.Info("upload offset mismatch", "path", name, "offset", offset)
 			w.Header().Set("X-Expected-Offset", "0")
 			http.Error(w, http.StatusText(http.StatusConflict), http.StatusConflict)
 			return
 		}
-		f, err = os.OpenFile(tempPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, filePerm)
+		f, err = h.root.OpenFile(tempName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, filePerm)
 	} else {
+		if !tempInfo.Mode().IsRegular() {
+			h.logger.Error("temporary file is not a regular file", "path", tempName, "mode", tempInfo.Mode())
+			http.Error(w, "Error file access denied", http.StatusInternalServerError)
+			return
+		}
 		if offset != currentSize {
-			h.logger.Info("upload offset mismatch", "path", absPath, "currentSize", currentSize, "offset", offset)
+			h.logger.Info("upload offset mismatch", "path", name, "currentSize", currentSize, "offset", offset)
 			w.Header().Set("X-Expected-Offset", strconv.FormatInt(currentSize, 10))
 			http.Error(w, http.StatusText(http.StatusConflict), http.StatusConflict)
 			return
 		}
 
-		f, err = os.OpenFile(tempPath, os.O_WRONLY, 0)
+		f, err = h.root.OpenChecked(tempName, os.O_WRONLY, tempInfo)
 		if err == nil {
 			if _, err = f.Seek(offset, io.SeekStart); err != nil {
-				h.logger.Error("failed to seek in file", "path", tempPath, "offset", offset, "error", err)
+				h.logger.Error("failed to seek in file", "path", tempName, "offset", offset, "error", err)
 				_ = f.Close()
 				http.Error(w, "failed to seek", http.StatusInternalServerError)
 				return
@@ -226,7 +239,7 @@ func (h *ImportFilesystemHandler) CreateFile(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	if err != nil {
-		h.logger.Error("failed to open file", "path", tempPath, "error", err)
+		h.logger.Error("failed to open file", "path", tempName, "error", err)
 		http.Error(w, "Error file access denied", http.StatusInternalServerError)
 		return
 	}
@@ -234,34 +247,47 @@ func (h *ImportFilesystemHandler) CreateFile(w http.ResponseWriter, r *http.Requ
 
 	written, copyErr := io.Copy(f, r.Body)
 	if copyErr != nil && !errors.Is(copyErr, io.EOF) {
-		h.logger.Error("failed to write request body to file", "path", tempPath, "error", copyErr)
+		h.logger.Error("failed to write request body to file", "path", tempName, "error", copyErr)
 		http.Error(w, "Error writing request body", http.StatusInternalServerError)
 		return
 	}
 
+	newSize := currentSize + written
+	isComplete := expectedTotal >= 0 && newSize == expectedTotal
+
+	// Attributes go on the completed temporary file, so a failure leaves the upload unpublished and retryable.
+	if isComplete {
+		if err := httpiohelpers.SetFileAttributes(f, filePerm, uid, gid); err != nil {
+			h.logger.Error("failed to set file attributes", "path", tempName, "error", err)
+			http.Error(w, "error setting file attributes", http.StatusInternalServerError)
+			return
+		}
+	}
+
 	err = f.Close()
 	if err != nil {
-		h.logger.Error("failed to close file after write", "path", tempPath, "error", err)
+		h.logger.Error("failed to close file after write", "path", tempName, "error", err)
 		http.Error(w, "Error closing file", http.StatusInternalServerError)
 		return
 	}
 
-	newSize := currentSize + written
-	if expectedTotal < 0 || newSize != expectedTotal {
+	if !isComplete {
 		w.Header().Set("X-Next-Offset", strconv.FormatInt(newSize, 10))
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 
-	// Attributes go on the completed temporary file, so a failure leaves the upload unpublished and retryable.
-	if err := httpiohelpers.SetFileAttributes(tempPath, filePerm, uid, gid, modTime); err != nil {
-		h.logger.Error("failed to set file attributes", "path", tempPath, "error", err)
-		http.Error(w, "error setting file attributes", http.StatusInternalServerError)
-		return
+	// Set after the file is closed: a delayed write of a network filesystem would change the time again.
+	if !modTime.IsZero() {
+		if err := h.root.Chtimes(tempName, time.Time{}, modTime); err != nil {
+			h.logger.Error("failed to set modification time", "path", tempName, "error", err)
+			http.Error(w, "error setting file attributes", http.StatusInternalServerError)
+			return
+		}
 	}
 
-	if err := os.Rename(tempPath, absPath); err != nil {
-		h.logger.Error("failed to rename temporary file", "from", tempPath, "to", absPath, "error", err)
+	if err := h.root.Rename(tempName, name); err != nil {
+		h.logger.Error("failed to rename temporary file", "from", tempName, "to", name, "error", err)
 		http.Error(w, "error renaming temporary file", http.StatusInternalServerError)
 		return
 	}
@@ -280,35 +306,35 @@ func (h *ImportFilesystemHandler) CompleteImport(w http.ResponseWriter, _ *http.
 }
 
 func (h *ImportFilesystemHandler) HeadFile(w http.ResponseWriter, r *http.Request) {
-	absPath, err := h.resolvePath(r.URL.Path)
+	name, err := h.resolvePath(r.URL.Path)
 	if err != nil {
 		h.logger.Error("refused upload path", "path", r.URL.Path, "error", err)
 		w.Header().Set("Content-Length", "0")
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	tempPath := absPath + ".tempupload"
+	tempName := name + tempSuffix
 
-	tfi, err := h.fs.Lstat(tempPath)
+	tfi, err := h.root.Lstat(tempName)
 	if err == nil {
 		w.Header().Set("X-Next-Offset", strconv.FormatInt(tfi.Size(), 10))
 		w.WriteHeader(http.StatusOK)
 		return
 	} else if !os.IsNotExist(err) {
-		h.logger.Error("failed to stat temporary file path", "path", tempPath, "error", err)
+		h.logger.Error("failed to stat temporary file path", "path", tempName, "error", err)
 		w.Header().Set("Content-Length", "0")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
 
-	fi, err := h.fs.Lstat(absPath)
+	fi, err := h.root.Lstat(name)
 	if err != nil {
 		w.Header().Set("Content-Length", "0")
 		if os.IsNotExist(err) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		h.logger.Error("failed to stat file path", "path", absPath, "error", err)
+		h.logger.Error("failed to stat file path", "path", name, "error", err)
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
@@ -317,24 +343,24 @@ func (h *ImportFilesystemHandler) HeadFile(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusOK)
 }
 
+// resolvePath returns the name of the file inside the root. A volume being imported has no reason to
+// contain symlinks, so a path that goes through one or ends with one is refused.
 func (h *ImportFilesystemHandler) resolvePath(urlPath string) (string, error) {
-	resolved := filepath.Join(h.path, filepath.Clean("/"+urlPath))
-	if !strings.HasPrefix(resolved, h.path+string(filepath.Separator)) {
+	name := volumeroot.Name(urlPath)
+	if name == "." {
 		return "", errPathOutsideRoot
 	}
 
-	return resolved, nil
-}
-
-func checkIsDir(fsys fs.OS, path string) error {
-	fi, err := fsys.Lstat(path)
-	if err != nil {
-		return err
+	for _, n := range []string{name, name + tempSuffix} {
+		fi, err := h.root.LstatNoSymlinks(n)
+		if errors.Is(err, volumeroot.ErrSymlink) {
+			return "", err
+		}
+		// Any other error is reported by the operation that needs the file.
+		if err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("%w: %s", volumeroot.ErrSymlink, n)
+		}
 	}
 
-	if !fi.IsDir() {
-		return errors.New("not a directory")
-	}
-
-	return nil
+	return name, nil
 }

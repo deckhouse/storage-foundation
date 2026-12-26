@@ -162,64 +162,43 @@ func TestParseUploadHeaders(t *testing.T) {
 }
 
 func TestSetFileAttributes(t *testing.T) {
-	mtime := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-
-	newFile := func(t *testing.T) string {
+	newFile := func(t *testing.T) *os.File {
 		t.Helper()
-		path := filepath.Join(t.TempDir(), "file")
-		require.NoError(t, os.WriteFile(path, []byte("content"), 0o600))
-		require.NoError(t, os.Chmod(path, 0o600))
-		return path
+		f, err := os.OpenFile(filepath.Join(t.TempDir(), "file"), os.O_CREATE|os.O_WRONLY, 0o600)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = f.Close() })
+		return f
 	}
 
-	t.Run("applies permissions, owner and mtime", func(t *testing.T) {
-		path := newFile(t)
+	t.Run("applies permissions and owner", func(t *testing.T) {
+		f := newFile(t)
 
-		require.NoError(t, SetFileAttributes(path, 0o640, os.Getuid(), os.Getgid(), mtime))
+		require.NoError(t, SetFileAttributes(f, 0o640, os.Getuid(), os.Getgid()))
 
-		fi, err := os.Stat(path)
+		fi, err := f.Stat()
 		require.NoError(t, err)
 		require.Equal(t, os.FileMode(0o640), fi.Mode().Perm())
-		require.True(t, mtime.Equal(fi.ModTime()), "want %v, got %v", mtime, fi.ModTime())
 	})
 
-	t.Run("zero values leave the file as is", func(t *testing.T) {
-		path := newFile(t)
-		before, err := os.Stat(path)
-		require.NoError(t, err)
+	closed := newFile(t)
+	require.NoError(t, closed.Close())
 
-		require.NoError(t, SetFileAttributes(path, 0, -1, -1, time.Time{}))
-
-		after, err := os.Stat(path)
-		require.NoError(t, err)
-		require.Equal(t, before.Mode(), after.Mode())
-		require.Equal(t, before.ModTime(), after.ModTime())
+	t.Run("nothing to set", func(t *testing.T) {
+		require.NoError(t, SetFileAttributes(closed, 0, -1, -1))
 	})
 
 	t.Run("owner needs both uid and gid", func(t *testing.T) {
-		missing := filepath.Join(t.TempDir(), "missing")
-
-		require.NoError(t, SetFileAttributes(missing, 0, os.Getuid(), -1, time.Time{}))
-		require.NoError(t, SetFileAttributes(missing, 0, -1, os.Getgid(), time.Time{}))
+		require.NoError(t, SetFileAttributes(closed, 0, os.Getuid(), -1))
+		require.NoError(t, SetFileAttributes(closed, 0, -1, os.Getgid()))
 	})
 
-	missing := filepath.Join(t.TempDir(), "missing")
-	for _, tc := range []struct {
-		name    string
-		perm    os.FileMode
-		uid     int
-		gid     int
-		mtime   time.Time
-		wantErr error
-	}{
-		{name: "chmod fails", perm: 0o640, uid: -1, gid: -1, wantErr: errInvalidPermissionsOctalNumber},
-		{name: "chown fails", uid: os.Getuid(), gid: os.Getgid(), wantErr: errInvalidUID},
-		{name: "chtimes fails", uid: -1, gid: -1, mtime: mtime, wantErr: errInvalidModTime},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require.ErrorIs(t, SetFileAttributes(missing, tc.perm, tc.uid, tc.gid, tc.mtime), tc.wantErr)
-		})
-	}
+	t.Run("chmod fails", func(t *testing.T) {
+		require.ErrorIs(t, SetFileAttributes(closed, 0o640, -1, -1), errInvalidPermissionsOctalNumber)
+	})
+
+	t.Run("chown fails", func(t *testing.T) {
+		require.ErrorIs(t, SetFileAttributes(closed, 0, os.Getuid(), os.Getgid()), errInvalidUID)
+	})
 }
 
 func TestHTTPErrorKeepsMessageOfWrappedError(t *testing.T) {

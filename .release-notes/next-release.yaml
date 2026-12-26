@@ -9,3 +9,6 @@ fixes:
   - "A `DataExport` no longer takes the volume from its user while it cannot start its server: when a `DataImport` started by an older version holds the `Deployment` with the same name, or the previous `Service` and `Ingress` are still being deleted. Before, the volume stayed taken although the export did not work."
   - "A `DataExport` no longer stays `Ready` while its `Deployment` is being deleted, and does not publish an address through a `Service` and an `Ingress` that are being deleted."
   - "A `VolumeRestoreRequest` no longer hangs if the deletion of its source, a `VolumeSnapshotContent` or a `PersistentVolume`, starts during the restore. The restore goes on while the data of the source is still in the storage. Before, every retry was refused."
+
+security:
+  - "The data server of `DataExport` and `DataImport` can no longer leave the volume through a symbolic link, even if a file is replaced with a link while it is being opened. The behavior of an import has changed: it refuses a path that contains a symbolic link with the code `400`. Before, it followed the link, for example to another directory of the same volume."

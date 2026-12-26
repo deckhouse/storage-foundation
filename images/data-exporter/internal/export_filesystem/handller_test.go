@@ -17,6 +17,7 @@ limitations under the License.
 package export_filesystem_test
 
 import (
+	"crypto/md5"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,15 +25,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
-	d8fs "github.com/deckhouse/sds-common-lib/fs"
-	"github.com/deckhouse/sds-common-lib/fs/fake"
 	"github.com/deckhouse/sds-common-lib/logger"
 	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/export_filesystem"
 	"github.com/deckhouse/storage-foundation/images/data-exporter/internal/test"
@@ -42,77 +44,62 @@ import (
 // it back has been served something the exporter must never serve, whatever status code came with it.
 const outsideRootMarker = "OUTSIDE-THE-EXPORT-ROOT"
 
-func createTestFs(t *testing.T) *fake.OS {
-	// FS mock
+// testFS is a directory that plays the filesystem of the container, "/sharedir" in it is exported.
+type testFS string
+
+func (f testFS) path(name string) string { return filepath.Join(string(f), name) }
+
+func (f testFS) mkdir(t *testing.T, name string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(f.path(name), 0o750))
+}
+
+func (f testFS) write(t *testing.T, name, content string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(f.path(name), []byte(content), 0o640))
+}
+
+func (f testFS) symlink(t *testing.T, target, name string) {
+	t.Helper()
+	require.NoError(t, os.Symlink(target, f.path(name)))
+}
+
+func createTestFs(t *testing.T) testFS {
+	t.Helper()
 	// /
 	// ├── sharedir <- share this
 	// │   ├── dir
 	// │   │   ├── nested_dir (empty)
 	// │   │   ├── nested_file
 	// │   │   └── nested_link -> ../file
-	// │   ├── dir_link -> /outer_dir
+	// │   ├── dir_link -> <top>/outer_dir
 	// │   ├── file
 	// │   └── file_link -> /foo/bar
 	// ├── outer_dir
 	// │   └── file
 	// └── outer_file
-	//
-	// The whole tree is declared up front: the fake filesystem takes content, mode and
-	// link target as arguments and has no way to attach them after the fact.
-	fsys, err := fake.NewBuilder("/").
-		WithFileAtPath("sharedir", os.ModeDir).
-		WithFileAtPath("sharedir/dir", os.ModeDir).
-		WithFileAtPath("sharedir/dir/nested_dir", os.ModeDir|0o750).
-		WithFileAtPath("sharedir/dir/nested_file", os.FileMode(0o664), fake.RWContentFromString("nested_file")).
-		WithFileAtPath("sharedir/dir/nested_link", os.ModeSymlink|0o664, fake.LinkReader{Target: "../file"}).
-		WithFileAtPath("sharedir/dir_link", os.ModeSymlink, fake.LinkReader{Target: "/outer_dir"}).
-		WithFileAtPath("sharedir/file", os.FileMode(0o664), fake.RWContentFromString("file")).
-		WithFileAtPath("sharedir/file_link", os.ModeSymlink, fake.LinkReader{Target: "/foo/bar"}).
-		WithFileAtPath("outer_dir", os.ModeDir).
-		WithFileAtPath("outer_dir/file", os.FileMode(0o664), fake.RWContentFromString(outsideRootMarker)).
-		WithFileAtPath("outer_file", os.FileMode(0o664), fake.RWContentFromString(outsideRootMarker)).
-		Build()
-	assert.NoError(t, err)
-
-	// The old mock had a DefaultSys applied to every new file; the fake one carries
-	// ownership per entry, so set it explicitly on the entries the tests read.
-	chownAll(t, fsys, testUID, testGID,
-		"sharedir",
-		"sharedir/dir",
-		"sharedir/dir/nested_dir",
-		"sharedir/dir/nested_file",
-		"sharedir/dir/nested_link",
-		"sharedir/dir_link",
-		"sharedir/file",
-		"sharedir/file_link",
-		"outer_dir",
-		"outer_dir/file",
-		"outer_file",
-	)
+	fsys := testFS(t.TempDir())
+	fsys.mkdir(t, "sharedir/dir/nested_dir")
+	fsys.write(t, "sharedir/dir/nested_file", "nested_file")
+	fsys.symlink(t, "../file", "sharedir/dir/nested_link")
+	fsys.symlink(t, fsys.path("outer_dir"), "sharedir/dir_link")
+	fsys.write(t, "sharedir/file", "file")
+	fsys.symlink(t, "/foo/bar", "sharedir/file_link")
+	fsys.mkdir(t, "outer_dir")
+	fsys.write(t, "outer_dir/file", outsideRootMarker)
+	fsys.write(t, "outer_file", outsideRootMarker)
 
 	return fsys
-}
-
-const (
-	testUID = 456
-	testGID = 123
-)
-
-func chownAll(t *testing.T, fsys *fake.OS, uid, gid int, paths ...string) {
-	t.Helper()
-	for _, p := range paths {
-		assert.NoError(t, fsys.Chown(p, uid, gid))
-	}
 }
 
 func statOwner(t *testing.T, info os.FileInfo) *syscall.Stat_t {
 	t.Helper()
 	sys, ok := info.Sys().(*syscall.Stat_t)
-	assert.True(t, ok, "fake filesystem must expose a *syscall.Stat_t")
+	require.True(t, ok)
 	return sys
 }
 
-func getExpectedDirectoryList(t *testing.T, fsys *fake.OS) []export_filesystem.Item {
+func getExpectedDirectoryList(t *testing.T, fsys testFS) []export_filesystem.Item {
 	nestedDir := lstat(t, fsys, "/sharedir/dir/nested_dir")
 	nestedFile := lstat(t, fsys, "/sharedir/dir/nested_file")
 	nestedLink := lstat(t, fsys, "/sharedir/dir/nested_link")
@@ -124,8 +111,8 @@ func getExpectedDirectoryList(t *testing.T, fsys *fake.OS) []export_filesystem.I
 			URI:  "dir/nested_dir/",
 			Attributes: map[string]any{
 				"modtime":     nestedDir.ModTime().Format(time.RFC3339),
-				"gid":         float64(123), // go unmarshals number to  the interface value as float64
-				"uid":         float64(456),
+				"gid":         float64(os.Getgid()), // go unmarshals number to  the interface value as float64
+				"uid":         float64(os.Getuid()),
 				"permissions": fmt.Sprintf("%#o", uint32(nestedDir.Mode().Perm())),
 			},
 		},
@@ -136,8 +123,8 @@ func getExpectedDirectoryList(t *testing.T, fsys *fake.OS) []export_filesystem.I
 			Attributes: map[string]any{
 				"modtime":     nestedFile.ModTime().Format(time.RFC3339),
 				"size":        float64(nestedFile.Size()),
-				"gid":         float64(123),
-				"uid":         float64(456),
+				"gid":         float64(os.Getgid()),
+				"uid":         float64(os.Getuid()),
 				"permissions": fmt.Sprintf("%#o", uint32(nestedFile.Mode().Perm())),
 			},
 		},
@@ -148,15 +135,15 @@ func getExpectedDirectoryList(t *testing.T, fsys *fake.OS) []export_filesystem.I
 			TargetPath: "../file",
 			Attributes: map[string]any{
 				"modtime":     nestedLink.ModTime().Format(time.RFC3339),
-				"gid":         float64(123),
-				"uid":         float64(456),
+				"gid":         float64(os.Getgid()),
+				"uid":         float64(os.Getuid()),
 				"permissions": fmt.Sprintf("%#o", uint32(nestedLink.Mode().Perm())),
 			},
 		},
 	}
 }
 
-func assertFileAttributes(t *testing.T, response *http.Response, fsys *fake.OS, path string) os.FileInfo {
+func assertFileAttributes(t *testing.T, response *http.Response, fsys testFS, path string) os.FileInfo {
 	file := lstat(t, fsys, path)
 	owner := statOwner(t, file)
 
@@ -170,16 +157,16 @@ func assertFileAttributes(t *testing.T, response *http.Response, fsys *fake.OS, 
 
 // lstat is the replacement for the old mock's GetFile: it must not follow symlinks,
 // because several tests assert on the link entry itself.
-func lstat(t *testing.T, fsys *fake.OS, path string) os.FileInfo {
+func lstat(t *testing.T, fsys testFS, path string) os.FileInfo {
 	t.Helper()
-	info, err := fsys.Lstat(path)
+	info, err := os.Lstat(fsys.path(path))
 	assert.NoError(t, err)
 	return info
 }
 
-func serve(t *testing.T, fsys d8fs.OS, w http.ResponseWriter, r *http.Request) {
+func serve(t *testing.T, fsys testFS, w http.ResponseWriter, r *http.Request) {
 	logger := logger.NewNop()
-	d, err := export_filesystem.NewFilesystemExporter(fsys, "/sharedir", logger)
+	d, err := export_filesystem.NewFilesystemExporter(fsys.path("sharedir"), logger)
 	assert.NoError(t, err)
 	d.ServeHTTP(w, r)
 }
@@ -211,13 +198,13 @@ func assertDir(t *testing.T, expected []export_filesystem.Item, actual io.Reader
 	err = json.Unmarshal(buffer, &actualDir)
 	assert.NoError(t, err)
 
-	assert.Equal(t, expected, actualDir.Items)
+	assert.ElementsMatch(t, expected, actualDir.Items)
 }
 
 func TestInitNoSuchDir(t *testing.T) {
 	fsys := createTestFs(t)
 	logger := logger.NewNop()
-	d, err := export_filesystem.NewFilesystemExporter(fsys, "/baddir", logger)
+	d, err := export_filesystem.NewFilesystemExporter(fsys.path("baddir"), logger)
 	assert.Error(t, err)
 	assert.Nil(t, d)
 }
@@ -225,7 +212,7 @@ func TestInitNoSuchDir(t *testing.T) {
 func TestInitNotADir(t *testing.T) {
 	fsys := createTestFs(t)
 	logger := logger.NewNop()
-	d, err := export_filesystem.NewFilesystemExporter(fsys, "/outer_file", logger)
+	d, err := export_filesystem.NewFilesystemExporter(fsys.path("outer_file"), logger)
 	assert.Error(t, err)
 	assert.Nil(t, d)
 }
@@ -488,7 +475,7 @@ func TestHeadSymlink(t *testing.T) {
 	result := rr.Result()
 
 	assert.Equal(t, http.StatusOK, result.StatusCode)
-	assertFileAttributes(t, result, fsys, "/sharedir/dir")
+	assertFileAttributes(t, result, fsys, "/sharedir/file_link")
 	test.AssertHeader(t, result, "Content-Type", "application/x-symlink")
 	test.AssertHeader(t, result, "Content-Length", "0")
 	test.AssertHeader(t, result, "X-Type", "link")
@@ -513,7 +500,7 @@ func TestGetSymlink(t *testing.T) {
 	result := rr.Result()
 
 	assert.Equal(t, http.StatusOK, result.StatusCode)
-	assertFileAttributes(t, result, fsys, "/sharedir/dir")
+	assertFileAttributes(t, result, fsys, "/sharedir/file_link")
 	test.AssertHeader(t, result, "Content-Type", "application/x-symlink")
 	test.AssertHeader(t, result, "Content-Length", "0")
 	test.AssertHeader(t, result, "X-Type", "link")
@@ -585,16 +572,10 @@ func TestHeadFileSymlinkInPath(t *testing.T) {
 // not as "dir". Before the fix, the default branch in resolveItem used Type: directory,
 // causing d8 to treat sockets as directories and fail with 400 on recursive descent.
 func TestGetDirectoryWithSocketReturnsOtherType(t *testing.T) {
-	fsys, err := fake.NewBuilder("/").
-		WithFileAtPath("sharedir", os.ModeDir).
-		WithFileAtPath("sharedir/dir_with_special", os.ModeDir).
-		WithFileAtPath("sharedir/dir_with_special/execq", os.ModeSocket|0o660).
-		WithFileAtPath("sharedir/dir_with_special/regular.txt", os.FileMode(0o664), fake.RWContentFromString("data")).
-		Build()
-	assert.NoError(t, err)
-	chownAll(t, fsys, 0, 999,
-		"sharedir", "sharedir/dir_with_special",
-		"sharedir/dir_with_special/execq", "sharedir/dir_with_special/regular.txt")
+	fsys := testFS(t.TempDir())
+	fsys.mkdir(t, "sharedir/dir_with_special")
+	require.NoError(t, syscall.Mknod(fsys.path("sharedir/dir_with_special/execq"), syscall.S_IFSOCK|0o660, 0))
+	fsys.write(t, "sharedir/dir_with_special/regular.txt", "data")
 
 	// HTTP mock
 	body := strings.NewReader("")
@@ -614,8 +595,9 @@ func TestGetDirectoryWithSocketReturnsOtherType(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NoError(t, json.Unmarshal(raw, &resp))
 
-	// Two items expected: execq (socket) and regular.txt — sorted alphabetically
-	assert.Len(t, resp.Items, 2)
+	// Two items expected: execq (socket) and regular.txt
+	require.Len(t, resp.Items, 2)
+	slices.SortFunc(resp.Items, func(a, b export_filesystem.Item) int { return strings.Compare(a.Name, b.Name) })
 
 	// Socket must be "other", not "dir"
 	execq := resp.Items[0]
@@ -634,11 +616,9 @@ func TestGetDirectoryWithSocketReturnsOtherType(t *testing.T) {
 // Regression: direct GET/HEAD request to a socket must return 400,
 // not attempt to stream it or treat it as a directory.
 func TestGetSocketDirectlyReturns400(t *testing.T) {
-	fsys, err := fake.NewBuilder("/").
-		WithFileAtPath("sharedir", os.ModeDir).
-		WithFileAtPath("sharedir/execq", os.ModeSocket|0o660).
-		Build()
-	assert.NoError(t, err)
+	fsys := testFS(t.TempDir())
+	fsys.mkdir(t, "sharedir")
+	require.NoError(t, syscall.Mknod(fsys.path("sharedir/execq"), syscall.S_IFSOCK|0o660, 0))
 
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
 		t.Run(method, func(t *testing.T) {
@@ -655,12 +635,9 @@ func TestGetSocketDirectlyReturns400(t *testing.T) {
 
 // Regression: FIFO (named pipe) must also be reported as "other" in directory listing.
 func TestGetDirectoryWithFIFOReturnsOtherType(t *testing.T) {
-	fsys, err := fake.NewBuilder("/").
-		WithFileAtPath("sharedir", os.ModeDir).
-		WithFileAtPath("sharedir/alerts", os.ModeDir).
-		WithFileAtPath("sharedir/alerts/cfgarq", os.ModeNamedPipe|0o660).
-		Build()
-	assert.NoError(t, err)
+	fsys := testFS(t.TempDir())
+	fsys.mkdir(t, "sharedir/alerts")
+	require.NoError(t, syscall.Mkfifo(fsys.path("sharedir/alerts/cfgarq"), 0o660))
 
 	body := strings.NewReader("")
 	req := httptest.NewRequest(http.MethodGet, "/alerts/", body)
@@ -676,7 +653,7 @@ func TestGetDirectoryWithFIFOReturnsOtherType(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NoError(t, json.Unmarshal(raw, &resp))
 
-	assert.Len(t, resp.Items, 1)
+	require.Len(t, resp.Items, 1)
 	assert.Equal(t, "cfgarq", resp.Items[0].Name)
 	assert.Equal(t, "other", resp.Items[0].Type, "FIFO must be reported as 'other', not 'dir'")
 	assert.NotEqual(t, "dir", resp.Items[0].Type, "regression: FIFO must not be reported as 'dir'")
@@ -771,11 +748,9 @@ func TestGetFileContentDispositionEscapesName(t *testing.T) {
 		{"a\xffb", `attachment; filename*=utf-8''a%FFb`},
 	} {
 		t.Run(fmt.Sprintf("%q", tc.name), func(t *testing.T) {
-			fsys, err := fake.NewBuilder("/").
-				WithFileAtPath("sharedir", os.ModeDir).
-				WithFileAtPath("sharedir/"+tc.name, os.FileMode(0o664), fake.RWContentFromString("data")).
-				Build()
-			assert.NoError(t, err)
+			fsys := testFS(t.TempDir())
+			fsys.mkdir(t, "sharedir")
+			fsys.write(t, "sharedir/"+tc.name, "data")
 
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			req.URL.Path = tc.name
@@ -796,4 +771,73 @@ func TestGetFileContentDispositionEscapesName(t *testing.T) {
 			assert.Equal(t, tc.name, params["filename"])
 		})
 	}
+}
+
+func TestExportDoesNotFollowSymlinks(t *testing.T) {
+	fsys := createTestFs(t)
+	fsys.symlink(t, "dir", "sharedir/inner_link")
+	fsys.symlink(t, "../outer_file", "sharedir/outer_link")
+
+	for _, tc := range []struct {
+		path       string
+		wantStatus int
+	}{
+		{path: "dir_link/file", wantStatus: http.StatusBadRequest},
+		{path: "inner_link/nested_file", wantStatus: http.StatusBadRequest},
+		{path: "dir_link/", wantStatus: http.StatusBadRequest},
+		{path: "outer_link?attribute=hash.md5", wantStatus: http.StatusOK},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			serve(t, fsys, rr, httptest.NewRequest(http.MethodGet, "/"+tc.path, nil))
+
+			assert.Equal(t, tc.wantStatus, rr.Code)
+			assert.NotContains(t, rr.Body.String(), outsideRootMarker)
+			assert.Empty(t, rr.Header().Get("X-Attribute-Hash-Md5"))
+			if tc.wantStatus == http.StatusOK {
+				assert.Empty(t, rr.Body.String())
+				assert.Equal(t, "../outer_file", rr.Header().Get("X-LinkTarget"))
+			}
+		})
+	}
+}
+
+// The checks pass on the real entry and the open meets a symlink that has replaced it.
+func TestExportServesNothingOutsideRootWhileEntriesAreReplaced(t *testing.T) {
+	for _, tc := range []struct{ name, entry, target, request string }{
+		{name: "file", entry: "sharedir/file", target: "outer_file", request: "/file?attribute=hash.md5"},
+		{name: "directory", entry: "sharedir/swapped", target: "outer_dir", request: "/swapped/file"},
+		{name: "listing", entry: "sharedir/swapped", target: "outer_dir", request: "/swapped/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fsys := createTestFs(t)
+			fsys.mkdir(t, "sharedir/swapped")
+			fsys.write(t, "sharedir/swapped/file", "file")
+			fsys.write(t, "outer_dir/"+outsideRootMarker, "")
+			fsys.symlink(t, fsys.path(tc.target), "sharedir/evil")
+			outerSum := fmt.Sprintf("%x", md5.Sum([]byte(outsideRootMarker)))
+			d, err := export_filesystem.NewFilesystemExporter(fsys.path("sharedir"), logger.NewNop())
+			require.NoError(t, err)
+
+			test.WhileSwapping(t, fsys.path(tc.entry), fsys.path("sharedir/evil"), func() {
+				rr := httptest.NewRecorder()
+				d.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, tc.request, nil))
+				require.NotContains(t, rr.Body.String(), outsideRootMarker)
+				require.NotEqual(t, outerSum, rr.Header().Get("X-Attribute-Hash-Md5"))
+			})
+		})
+	}
+}
+
+func TestExportOfFilesystemRoot(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(name, []byte("data"), 0o640))
+	d, err := export_filesystem.NewFilesystemExporter("/", logger.NewNop())
+	require.NoError(t, err)
+
+	rr := httptest.NewRecorder()
+	d.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, name, nil))
+
+	require.Equal(t, http.StatusOK, rr.Code, "body=%q", rr.Body.String())
+	require.Equal(t, "data", rr.Body.String())
 }
