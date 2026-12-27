@@ -9,7 +9,7 @@ tool (
 )
 
 require (
-	github.com/onsi/ginkgo/v2 v2.40.3
+	github.com/onsi/ginkgo/v2 v2.40.4
 	github.com/onsi/gomega v1.47.5
 	k8s.io/api v0.34.13
 	k8s.io/apimachinery v0.34.13
