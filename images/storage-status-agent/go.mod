@@ -13,7 +13,7 @@ require (
 	github.com/deckhouse/virtualization/api v1.13.0
 	github.com/go-logr/logr v1.4.4
 	github.com/onsi/ginkgo/v2 v2.40.3
-	github.com/onsi/gomega v1.47.4
+	github.com/onsi/gomega v1.47.5
 	github.com/pilebones/go-udev v0.10.0
 	github.com/prometheus/client_golang v1.25.0
 	go.uber.org/mock v0.6.0
