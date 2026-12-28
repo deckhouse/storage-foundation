@@ -1,3 +1,4 @@
+{{- if (include "helm_lib_api_version_exists" (list . "deckhouse.io/v1alpha1/NodeGroupConfiguration")) }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: NodeGroupConfiguration
@@ -16,3 +17,4 @@ spec:
     systemctl stop tlshd.service
     systemctl disable tlshd.service 2>/dev/null || true
     systemctl mask tlshd.service
+{{- end }}

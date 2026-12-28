@@ -1,4 +1,4 @@
-{{- if include "storage-foundation.storage_status_enabled" . }}
+{{- if and (include "storage-foundation.storage_status_enabled" .) (include "helm_lib_api_version_exists" (list . "deckhouse.io/v1alpha1/NodeGroupConfiguration")) }}
 apiVersion: deckhouse.io/v1alpha1
 kind: NodeGroupConfiguration
 metadata:
