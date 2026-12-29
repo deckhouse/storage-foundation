@@ -4,10 +4,33 @@
 
   csi-nfs decides which nodes need them: with v3support enabled it labels its
   nodes with storage.deckhouse.io/csi-nfs-v3. A node without the label gets no
-  portmapper, which listens on port 111. Nodes of other operating systems carry
-  the label too, but install no system extensions, so nothing changes for them.
+  portmapper, which listens on port 111. When the cluster serves
+  NodeGroupExtensionRequest, the 080-engine-sysext-nodes hook selects the
+  labeled Deckhouse Engine nodes (ignoring Generic OS nodes) and this template
+  renders one per-node NodeExtensionRequest (spec.nodeName + spec.extensions)
+  per node. On older Deckhouse releases without NodeGroupExtensionRequest, the
+  template falls back to the deprecated selector-based NodeExtensionRequest.
 */ -}}
-{{- if .Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/NodeExtensionRequest" }}
+{{- if .Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/NodeGroupExtensionRequest" }}
+{{- range $node := dig "internal" "engineSysext" "nfsv3Nodes" (list) .Values.storageFoundation }}
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: NodeExtensionRequest
+metadata:
+  name: {{ $node.requestName }}
+  {{- include "helm_lib_module_labels" (list $ (dict "app" "nfsv3")) | nindent 2 }}
+spec:
+  nodeName: {{ $node.nodeName }}
+  extensions:
+  - kind: SystemExtension
+    name: nfsv3
+    digest: {{ include "helm_lib_module_image_digest" (list $ "nfsv3Sysext") }}
+    {{- with dig "registry" "base" "" $.Values.storageFoundation }}
+    repository: {{ . }}
+    {{- end }}
+    path: {{ $.Chart.Name }}
+{{- end }}
+{{- else if .Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/NodeExtensionRequest" }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: NodeExtensionRequest

@@ -125,6 +125,40 @@ properties:
           fieldPathResources:
             type: boolean
             default: false
+      engineSysext:
+        type: object
+        default: {}
+        description: "Deckhouse Engine nodes selected by label for per-node DRBD and NFSv3 system extensions, discovered by a hook."
+        properties:
+          drbdNodes:
+            type: array
+            default: []
+            items:
+              type: object
+              required:
+                - nodeName
+                - version
+                - requestName
+              properties:
+                nodeName:
+                  type: string
+                version:
+                  type: string
+                requestName:
+                  type: string
+          nfsv3Nodes:
+            type: array
+            default: []
+            items:
+              type: object
+              required:
+                - nodeName
+                - requestName
+              properties:
+                nodeName:
+                  type: string
+                requestName:
+                  type: string
   registry:
     type: object
     description: "System field, overwritten by Deckhouse. Don't use"
