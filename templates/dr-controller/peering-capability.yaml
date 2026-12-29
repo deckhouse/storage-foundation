@@ -1,0 +1,21 @@
+{{- if include "storage-foundation.dr_enabled" . }}
+{{- $peeringAPI := "peering.deckhouse.io/v1alpha1/PeeringCapability" }}
+{{- if or (.Values.global.discovery.apiVersions | has $peeringAPI) (.Capabilities.APIVersions.Has $peeringAPI) }}
+---
+apiVersion: peering.deckhouse.io/v1alpha1
+kind: PeeringCapability
+metadata:
+  name: storage-replication
+  {{- include "helm_lib_module_labels" (list . (dict "app" "replication-controller")) | nindent 2 }}
+spec:
+  version: {{ (.Files.Get "version.json" | fromJson).version | default "dev" | quote }}
+  rules:
+    - apiGroups: [""]
+      resources: ["persistentvolumeclaims"]
+      verbs: ["create", "get", "patch"]
+  consumers:
+    - kind: ServiceAccount
+      name: replication-controller
+      namespace: d8-{{ .Chart.Name }}
+{{- end }}
+{{- end }}

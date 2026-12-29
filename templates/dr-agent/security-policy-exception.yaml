@@ -1,0 +1,69 @@
+{{- if include "storage-foundation.dr_enabled" . }}
+{{- if .Values.global.enabledModules | has "admission-policy-engine" }}
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: SecurityPolicyException
+metadata:
+  name: replication-agent
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "replication-agent")) | nindent 2 }}
+spec:
+  securityContext:
+    privileged:
+      allowedValue: true
+      metadata:
+        description: |
+          The agent drives the DRBD kernel module of the node with drbdsetup and drbdmeta, creates device-mapper devices for the replicas and writes the DRBD usermode helper in sysfs.
+    allowPrivilegeEscalation:
+      allowedValue: true
+      metadata:
+        description: |
+          A privileged container always runs with privilege escalation allowed.
+    runAsUser:
+      allowedValues:
+        - 0
+      metadata:
+        description: |
+          Managing DRBD and device-mapper devices of the node requires root.
+    runAsNonRoot:
+      allowedValue: false
+      metadata:
+        description: |
+          Managing DRBD and device-mapper devices of the node requires root.
+  network:
+    hostNetwork:
+      allowedValue: true
+      metadata:
+        description: |
+          DRBD connections live in the network namespace of the node.
+  volumes:
+    types:
+      allowedValues:
+        - hostPath
+      metadata:
+        description: |
+          The agent works with the block devices and the kubelet directory of the node.
+    hostPath:
+      allowedValues:
+        - path: /dev
+          readOnly: false
+          metadata:
+            description: The block devices of the node.
+        - path: /var/run/drbd/lock
+          readOnly: false
+          metadata:
+            description: The lock directory of drbdsetup and drbdmeta.
+        - path: /opt/deckhouse/storage-foundation/replication
+          readOnly: false
+          metadata:
+            description: The DRBD usermode helper binary the kernel runs.
+        - path: /run/storage-foundation/replication
+          readOnly: false
+          metadata:
+            description: The sockets of the agent the usermode helper and the CSI proxies call, and the markers of the replicated volumes for the proxies.
+        - path: /var/lib/kubelet
+          readOnly: false
+          metadata:
+            description: The block devices kubelet maps for the holder pods and publishes for the pods.
+{{- end }}
+{{- end }}

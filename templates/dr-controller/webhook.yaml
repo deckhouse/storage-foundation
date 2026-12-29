@@ -1,0 +1,33 @@
+{{- if include "storage-foundation.dr_enabled" . }}
+{{- $cert := .Values.storageFoundation.internal.replicationWebhookCert | default dict }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: replication-webhooks-https-certs
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "replication-controller")) | nindent 2 }}
+type: kubernetes.io/tls
+data:
+  ca.crt: {{ required "replicationWebhookCert.ca is required for DR" $cert.ca | b64enc | quote }}
+  tls.crt: {{ required "replicationWebhookCert.crt is required for DR" $cert.crt | b64enc | quote }}
+  tls.key: {{ required "replicationWebhookCert.key is required for DR" $cert.key | b64enc | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: replication-webhooks
+  namespace: d8-{{ .Chart.Name }}
+  annotations:
+    werf.io/deploy-dependency-controller: state=ready,kind=Deployment,name=replication-controller,namespace=d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "replication-controller")) | nindent 2 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: 443
+      targetPort: webhooks
+      protocol: TCP
+      name: https
+  selector:
+    app: replication-controller
+{{- end }}

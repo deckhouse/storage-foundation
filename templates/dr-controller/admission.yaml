@@ -1,0 +1,253 @@
+{{- if include "storage-foundation.dr_enabled" . }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: "d8-{{ .Chart.Name }}-replication-pod-validation"
+  labels:
+    heritage: deckhouse
+    module: storage-foundation
+  annotations:
+    werf.io/deploy-dependency-controller: state=ready,kind=Deployment,name=replication-controller,namespace=d8-{{ .Chart.Name }}
+    werf.io/deploy-dependency-service: state=present,kind=Service,name=replication-webhooks,namespace=d8-{{ .Chart.Name }}
+webhooks:
+{{- range $name, $policy := dict "asking" "Fail" "other" "Ignore" }}
+  - name: "d8-{{ $.Chart.Name }}-replication-pod-{{ $name }}.storage-foundation.deckhouse.io"
+    failurePolicy: {{ $policy }}
+    rules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+        scope: "Namespaced"
+    matchConditions:
+      - name: claims
+        expression: "has(object.spec.volumes) && object.spec.volumes.exists(v, has(v.persistentVolumeClaim))"
+      - name: {{ $name }}
+        expression: "{{ if eq $name "other" }}!{{ end }}(has(object.metadata.annotations) && 'storage-foundation.deckhouse.io/replication-project-peers' in object.metadata.annotations)"
+    clientConfig:
+      service:
+        namespace: "d8-{{ $.Chart.Name }}"
+        name: "replication-webhooks"
+        path: "/replication-pod-validate"
+      caBundle: {{ $.Values.storageFoundation.internal.replicationWebhookCert.ca | b64enc | quote }}
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    timeoutSeconds: 5
+{{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: "d8-{{ .Chart.Name }}-replication-claim-validation"
+  labels:
+    heritage: deckhouse
+    module: storage-foundation
+  annotations:
+    werf.io/deploy-dependency-controller: state=ready,kind=Deployment,name=replication-controller,namespace=d8-{{ .Chart.Name }}
+    werf.io/deploy-dependency-service: state=present,kind=Service,name=replication-webhooks,namespace=d8-{{ .Chart.Name }}
+webhooks:
+  - name: "d8-{{ .Chart.Name }}-replication-claim.storage-foundation.deckhouse.io"
+    failurePolicy: Fail
+    rules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["persistentvolumeclaims"]
+        scope: "Namespaced"
+    matchConditions:
+      - name: grows
+        expression: "has(object.spec.resources.requests) && has(oldObject.spec.resources.requests) && quantity(object.spec.resources.requests.storage).isGreaterThan(quantity(oldObject.spec.resources.requests.storage))"
+    clientConfig:
+      service:
+        namespace: "d8-{{ .Chart.Name }}"
+        name: "replication-webhooks"
+        path: "/replication-claim-validate"
+      caBundle: {{ .Values.storageFoundation.internal.replicationWebhookCert.ca | b64enc | quote }}
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    timeoutSeconds: 5
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: "d8-{{ .Chart.Name }}-replication-project-peers"
+  {{- include "helm_lib_module_labels" (list . (dict "app" "replication-controller")) | nindent 2 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  variables:
+    - name: key
+      expression: "'storage-foundation.deckhouse.io/replication-project-peers'"
+    - name: value
+      expression: "has(object.metadata.annotations) && variables.key in object.metadata.annotations ? object.metadata.annotations[variables.key] : ''"
+    - name: sizesKey
+      expression: "'internal.storage-replication.deckhouse.io/device-sizes'"
+  validations:
+    - expression: >-
+        request.userInfo.username == 'system:serviceaccount:d8-{{ .Chart.Name }}:replication-agent' ||
+        (has(object.metadata.annotations) && variables.sizesKey in object.metadata.annotations
+          ? [object.metadata.annotations[variables.sizesKey]] : []) ==
+        (oldObject != null && has(oldObject.metadata.annotations) && variables.sizesKey in oldObject.metadata.annotations
+          ? [oldObject.metadata.annotations[variables.sizesKey]] : [])
+      message: "only the replication agent can set the source device sizes"
+    - expression: "request.operation != 'UPDATE' || variables.value == (has(oldObject.metadata.annotations) && variables.key in oldObject.metadata.annotations ? oldObject.metadata.annotations[variables.key] : '')"
+      message: "the annotation storage-foundation.deckhouse.io/replication-project-peers is set when the pod is created and can not be changed"
+    - expression: "variables.value == '' || (variables.value.trim() != '' && !variables.value.contains(','))"
+      message: "the annotation storage-foundation.deckhouse.io/replication-project-peers names one project peer"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: "d8-{{ .Chart.Name }}-replication-project-peers"
+  {{- include "helm_lib_module_labels" (list . (dict "app" "replication-controller")) | nindent 2 }}
+spec:
+  policyName: "d8-{{ .Chart.Name }}-replication-project-peers"
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: "d8-{{ .Chart.Name }}-replication-peer-claims"
+  {{- include "helm_lib_module_labels" (list . (dict "app" "replication-controller")) | nindent 2 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["persistentvolumeclaims"]
+  matchConditions:
+    - name: from-a-peer
+      expression: "has(request.userInfo.groups) && request.userInfo.groups.exists(g, g.matches('^peering:peer:[^:]+:cap:storage-replication$'))"
+  variables:
+    - name: prefix
+      expression: "'internal.storage-replication.deckhouse.io/'"
+    - name: label
+      expression: "'internal.storage-foundation.deckhouse.io/source-pvc-uid'"
+    - name: target
+      expression: "request.operation == 'CREATE' ? object : oldObject"
+    - name: oldAnn
+      expression: "oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}"
+    - name: newAnn
+      expression: "object != null && has(object.metadata.annotations) ? object.metadata.annotations : {}"
+    - name: grows
+      expression: >-
+        request.operation == 'UPDATE' &&
+        has(object.spec.resources.requests) && has(oldObject.spec.resources.requests) &&
+        'storage' in object.spec.resources.requests && 'storage' in oldObject.spec.resources.requests &&
+        quantity(object.spec.resources.requests.storage).isGreaterThan(quantity(oldObject.spec.resources.requests.storage)) &&
+        (has(object.spec.volumeAttributesClassName) ? object.spec.volumeAttributesClassName : '') == (has(oldObject.spec.volumeAttributesClassName) ? oldObject.spec.volumeAttributesClassName : '')
+  validations:
+    - expression: "request.userInfo.groups.filter(g, g.startsWith('peering:peer:')).size() == 1"
+      message: "a peer acts for one peer only"
+    - expression: "has(variables.target.metadata.labels) && variables.label in variables.target.metadata.labels"
+      message: "a peer may touch only the target claims of the replication"
+    - expression: >-
+        request.operation != 'UPDATE' || (
+          (object.spec == oldObject.spec || variables.grows) &&
+          (has(object.metadata.labels) ? object.metadata.labels : {}) == (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}) &&
+          variables.newAnn.all(k, k.startsWith(variables.prefix) || (k in variables.oldAnn && variables.oldAnn[k] == variables.newAnn[k])) &&
+          variables.oldAnn.all(k, k.startsWith(variables.prefix) || (k in variables.newAnn && variables.newAnn[k] == variables.oldAnn[k])))
+      message: "a peer may change only the internal annotations of the replication of a target claim and grow it"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: "d8-{{ .Chart.Name }}-replication-peer-claims"
+  {{- include "helm_lib_module_labels" (list . (dict "app" "replication-controller")) | nindent 2 }}
+spec:
+  policyName: "d8-{{ .Chart.Name }}-replication-peer-claims"
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: "d8-{{ .Chart.Name }}-replication-replica-delete"
+  {{- include "helm_lib_module_labels" (list . (dict "app" "replication-controller")) | nindent 2 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["DELETE"]
+        resources: ["persistentvolumeclaims"]
+  matchConditions:
+    - name: replica
+      expression: >-
+        has(oldObject.metadata.labels) && 'internal.storage-foundation.deckhouse.io/source-pvc-uid' in oldObject.metadata.labels &&
+        has(oldObject.metadata.annotations) && 'storage-replication.deckhouse.io/pvc-replication-enabled' in oldObject.metadata.annotations &&
+        oldObject.metadata.annotations['storage-replication.deckhouse.io/pvc-replication-enabled'] == 'true'
+  validations:
+    - expression: "namespaceObject != null && has(namespaceObject.metadata.deletionTimestamp)"
+      message: "the claim is a replica: take it over by removing its annotation storage-replication.deckhouse.io/pvc-replication-enabled before deleting it"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: "d8-{{ .Chart.Name }}-replication-replica-delete"
+  {{- include "helm_lib_module_labels" (list . (dict "app" "replication-controller")) | nindent 2 }}
+spec:
+  policyName: "d8-{{ .Chart.Name }}-replication-replica-delete"
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: "d8-{{ .Chart.Name }}-replication-internal-keys"
+  {{- include "helm_lib_module_labels" (list . (dict "app" "replication-controller")) | nindent 2 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["persistentvolumeclaims"]
+  matchConditions:
+    - name: not-the-module
+      expression: >-
+        !(request.userInfo.username in [
+          'system:serviceaccount:d8-{{ .Chart.Name }}:replication-controller',
+          'system:serviceaccount:d8-{{ .Chart.Name }}:replication-agent',
+          'system:serviceaccount:d8-system:deckhouse'])
+    - name: not-a-peer
+      expression: "!has(request.userInfo.groups) || !request.userInfo.groups.exists(g, g.matches('^peering:peer:[^:]+:cap:storage-replication$'))"
+  variables:
+    - name: internal
+      expression: >-
+        (has(object.metadata.annotations) ? object.metadata.annotations : {}).filter(k,
+          k.startsWith('internal.storage-replication.deckhouse.io/') || k == 'storage-replication.deckhouse.io/replication-status')
+    - name: oldInternal
+      expression: >-
+        oldObject == null ? [] : (has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}).filter(k,
+          k.startsWith('internal.storage-replication.deckhouse.io/') || k == 'storage-replication.deckhouse.io/replication-status')
+    - name: label
+      expression: "'internal.storage-foundation.deckhouse.io/source-pvc-uid'"
+    - name: uid
+      expression: "has(object.metadata.labels) && variables.label in object.metadata.labels ? object.metadata.labels[variables.label] : ''"
+    - name: oldUid
+      expression: "oldObject != null && has(oldObject.metadata.labels) && variables.label in oldObject.metadata.labels ? oldObject.metadata.labels[variables.label] : ''"
+  validations:
+    - expression: >-
+        variables.uid == variables.oldUid &&
+        variables.internal.size() == variables.oldInternal.size() &&
+        variables.internal.all(k, k in oldObject.metadata.annotations && oldObject.metadata.annotations[k] == object.metadata.annotations[k])
+      message: "the internal annotations and labels of the replication on a claim are set by storage-foundation only"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: "d8-{{ .Chart.Name }}-replication-internal-keys"
+  {{- include "helm_lib_module_labels" (list . (dict "app" "replication-controller")) | nindent 2 }}
+spec:
+  policyName: "d8-{{ .Chart.Name }}-replication-internal-keys"
+  validationActions: [Deny]
+{{- end }}

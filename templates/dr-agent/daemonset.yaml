@@ -1,0 +1,129 @@
+{{- define "dr_agent_resources" }}
+cpu: 20m
+memory: 50Mi
+{{- end }}
+
+{{- if include "storage-foundation.dr_enabled" . }}
+{{- if (include "helm_lib_api_version_exists" (list . "autoscaling.k8s.io/v1/VerticalPodAutoscaler")) }}
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: replication-agent
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "replication-agent")) | nindent 2 }}
+spec:
+  targetRef:
+    apiVersion: "apps/v1"
+    kind: DaemonSet
+    name: replication-agent
+  updatePolicy:
+    updateMode: "InPlaceOrRecreate"
+  resourcePolicy:
+    containerPolicies:
+    - containerName: "replication-agent"
+      minAllowed:
+        {{- include "dr_agent_resources" . | nindent 8 }}
+      maxAllowed:
+        cpu: 200m
+        memory: 256Mi
+{{- end }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: replication-agent
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "replication-agent")) | nindent 2 }}
+spec:
+  selector:
+    matchLabels:
+      app: replication-agent
+  template:
+    metadata:
+      labels:
+        app: replication-agent
+        {{- if .Values.global.enabledModules | has "admission-policy-engine" }}
+        security.deckhouse.io/security-policy-exception: replication-agent
+        {{- end }}
+    spec:
+      {{- include "helm_lib_priority_class" (tuple . "cluster-medium") | nindent 6 }}
+      {{- include "helm_lib_tolerations" (tuple . "any-node" "storage-problems") | nindent 6 }}
+      {{- include "helm_lib_module_pod_security_context_run_as_user_root" . | nindent 6 }}
+        seccompProfile:
+          type: RuntimeDefault
+      dnsPolicy: ClusterFirstWithHostNet
+      hostNetwork: true
+      imagePullSecrets:
+        - name: {{ .Chart.Name }}-module-registry
+      serviceAccountName: replication-agent
+      containers:
+        - name: replication-agent
+          image: {{ include "helm_lib_module_image" (list . "dr") }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - --health-probe-bind-address=127.0.0.1:4291
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              host: 127.0.0.1
+              port: 4291
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              host: 127.0.0.1
+              port: 4291
+          securityContext:
+            privileged: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: dev
+              mountPath: /dev
+            - name: drbd-lock
+              mountPath: /var/run/drbd/lock
+            - name: helper-bin
+              mountPath: /opt/deckhouse/storage-foundation/replication
+            - name: helper-run
+              mountPath: /run/storage-foundation/replication
+            - name: kubelet-dir
+              mountPath: /var/lib/kubelet
+              mountPropagation: HostToContainer
+          resources:
+            requests:
+              {{- include "helm_lib_module_ephemeral_storage_only_logs" . | nindent 14 }}
+              {{- if not (include "helm_lib_api_version_exists" (list . "autoscaling.k8s.io/v1/VerticalPodAutoscaler")) }}
+              {{- include "dr_agent_resources" . | nindent 14 }}
+              {{- end }}
+      volumes:
+        - name: dev
+          hostPath:
+            path: /dev
+        - name: drbd-lock
+          hostPath:
+            path: /var/run/drbd/lock
+            type: DirectoryOrCreate
+        - name: helper-bin
+          hostPath:
+            path: /opt/deckhouse/storage-foundation/replication
+            type: DirectoryOrCreate
+        - name: helper-run
+          hostPath:
+            path: /run/storage-foundation/replication
+            type: DirectoryOrCreate
+        - name: kubelet-dir
+          hostPath:
+            path: /var/lib/kubelet
+            type: Directory
+{{- end }}

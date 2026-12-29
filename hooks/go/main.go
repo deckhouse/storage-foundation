@@ -26,6 +26,7 @@ import (
 	_ "github.com/deckhouse/storage-foundation/hooks/go/050-aggregation-api-certs"
 	_ "github.com/deckhouse/storage-foundation/hooks/go/060-grants-crd-fields"
 	_ "github.com/deckhouse/storage-foundation/hooks/go/060-tls-handshake-ready"
+	_ "github.com/deckhouse/storage-foundation/hooks/go/070-dr-webhook-certs"
 )
 
 func main() {

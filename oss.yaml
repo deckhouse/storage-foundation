@@ -134,7 +134,14 @@
 
 - name: drbd-utils
   link: https://github.com/LINBIT/drbd-utils
-  description: DRBD userspace utilities. Only drbdsetup is built from the Deckhouse fork as a static binary into the storage-status-agent image (images/storage-status-agent); the version matches sds-replicated-volume.
+  description: DRBD userspace utilities. The storage-status-agent image uses drbdsetup. The DR image uses drbdsetup and drbdmeta from the same Deckhouse fork.
   license: GPL-2.0-or-later
   id: drbd-utils
   version: 9.32.0-flant.1
+
+- name: LVM2
+  link: https://github.com/lvmteam/lvm2
+  description: Logical Volume Manager.
+  license: GPL-2.0
+  id: LVM2
+  version: "2_03_38"

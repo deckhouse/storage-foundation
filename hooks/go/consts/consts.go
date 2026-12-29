@@ -17,11 +17,12 @@ limitations under the License.
 package consts
 
 const (
-	ModuleName              string = "storageFoundation"
-	ModuleNamespace         string = "d8-storage-foundation"
-	ModulePluralName        string = "storage-foundation"
-	ValidatingWebhookCertCn string = "snapshot-validation-webhook"
-	WebhookCertCn           string = "webhooks"
+	ModuleName               string = "storageFoundation"
+	ModuleNamespace          string = "d8-storage-foundation"
+	ModulePluralName         string = "storage-foundation"
+	ValidatingWebhookCertCn  string = "snapshot-validation-webhook"
+	WebhookCertCn            string = "webhooks"
+	ReplicationWebhookCertCn string = "replication-webhooks"
 
 	// AggregationAPICertCn is the Common Name and SAN base of the serving certificate of the module's
 	// aggregated API server. It MUST equal the Service name in templates/controller/service.yaml: the

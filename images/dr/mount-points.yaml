@@ -1,0 +1,6 @@
+dirs:
+  - /etc/webhook/certs
+  - /opt/deckhouse/storage-foundation/replication
+  - /run/storage-foundation/replication
+  - /var/lib/kubelet
+  - /var/run/drbd/lock

@@ -15,24 +15,129 @@ run:
 linters:
   default: none
   enable:
+    - asasalint
+    - bidichk
+    - bodyclose
+    - containedctx
     - copyloopvar
+    - decorder
+    - depguard
     - dogsled
+    - durationcheck
+    - embeddedstructfieldcheck
     - errcheck
+    - errchkjson
+    - errname
+    - errorlint
+    - exhaustive
+    - fatcontext
+    - forbidigo
+    - forcetypeassert
+    - funcorder
+    - gochecknoglobals
+    - gochecknoinits
+    - gocognit
     - gocritic
     - govet
+    - iface
     - ineffassign
+    - intrange
+    - loggercheck
+    - makezero
+    - mirror
     - misspell
+    - musttag
+    - noctx
+    - nolintlint
+    - perfsprint
+    - predeclared
+    - reassign
+    - recvcheck
     - revive
     - sloglint
     - staticcheck
+    - thelper
     - unconvert
     - unparam
+    - usestdlibvars
+    - usetesting
+    - wastedassign
     - whitespace
     # gosimple and typecheck are intentionally absent: v2 folded gosimple's S1
     # checks into staticcheck (enabled above) and dropped typecheck as a linter
     # because type errors are always reported.
 
   settings:
+    gocognit:
+      min-complexity: 40
+    exhaustive:
+      default-signifies-exhaustive: true
+    usetesting:
+      os-mkdir-temp: false
+    forbidigo:
+      forbid:
+        - pattern: ^os\.Exit$
+        - pattern: ^time\.Sleep$
+        - pattern: ^fmt\.Print.*$
+      analyze-types: true
+    decorder:
+      dec-order: [const, var, type, func]
+      disable-dec-order-check: false
+      disable-init-func-first-check: false
+      disable-dec-num-check: true
+    depguard:
+      rules:
+        replication-controller:
+          files:
+            - "**/images/dr/internal/controller/**"
+            - "**/images/dr/cmd/controller/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/deckhouse/storage-foundation/images/dr/internal/agent
+              desc: the controller does not run the code of the nodes
+        replication-agent:
+          files:
+            - "**/images/dr/internal/agent/**"
+            - "**/images/dr/cmd/agent/**"
+            - "**/images/dr/cmd/drbd-helper/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/deckhouse/storage-foundation/images/dr/internal/controller
+              desc: the agent does not run the code of the controller
+        dr-exec:
+          files:
+            - "**/images/dr/**"
+            - "!**/images/dr/internal/agent/host/execx/**"
+            - "!$test"
+          deny:
+            - pkg: os/exec
+              desc: external commands run through agent/host/execx
+        dr-no-host-syscalls:
+          files:
+            - "**/images/dr/internal/controller/**"
+            - "**/images/dr/cmd/controller/**"
+            - "**/images/dr/internal/holder/**"
+            - "**/images/dr/internal/kube/**"
+            - "**/images/dr/internal/replstatus/**"
+            - "**/images/dr/internal/sizing/**"
+            - "!$test"
+          deny:
+            - pkg: syscall
+              desc: only the agent works with the host
+            - pkg: golang.org/x/sys/unix
+              desc: only the agent works with the host
+        dr-shared:
+          files:
+            - "**/images/dr/internal/holder/**"
+            - "**/images/dr/internal/kube/**"
+            - "**/images/dr/internal/replstatus/**"
+            - "**/images/dr/internal/sizing/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/deckhouse/storage-foundation/images/dr/internal/agent
+              desc: the shared packages are used by both binaries
+            - pkg: github.com/deckhouse/storage-foundation/images/dr/internal/controller
+              desc: the shared packages are used by both binaries
     sloglint:
       # sloglint matches a call site by the full name of its callee, and its list
       # holds only log/slog functions and (*log/slog.Logger) methods. Info, Debug
@@ -73,6 +178,54 @@ linters:
       - legacy
       - std-error-handling
     rules:
+      - path-except: images/dr/
+        linters:
+          - asasalint
+          - bidichk
+          - bodyclose
+          - containedctx
+          - decorder
+          - durationcheck
+          - embeddedstructfieldcheck
+          - errchkjson
+          - errname
+          - errorlint
+          - exhaustive
+          - fatcontext
+          - forbidigo
+          - forcetypeassert
+          - funcorder
+          - gochecknoglobals
+          - gochecknoinits
+          - gocognit
+          - iface
+          - intrange
+          - loggercheck
+          - makezero
+          - mirror
+          - musttag
+          - noctx
+          - nolintlint
+          - perfsprint
+          - predeclared
+          - reassign
+          - recvcheck
+          - thelper
+          - usestdlibvars
+          - usetesting
+          - wastedassign
+      - path: images/dr/.*_test\.go
+        linters:
+          - gochecknoglobals
+          - gocognit
+      - path: images/dr/cmd/
+        linters:
+          - forbidigo
+        text: os\.Exit
+      - path: _test\.go
+        linters:
+          - forbidigo
+        text: time\.Sleep
       - path: (.+)\.go$
         text: ST1005.*
       - path: (.+)\.go$

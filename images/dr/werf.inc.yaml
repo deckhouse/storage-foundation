@@ -1,0 +1,138 @@
+---
+# do not remove this image: used in external audits (DKP CSE)
+image: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
+from: {{ index $.Images "builder/src" }}
+final: false
+
+git:
+  - add: {{ .ModuleDir }}/api
+    to: /src/api
+    stageDependencies:
+      install:
+        - '**/*'
+  - add: {{ .ModuleDir }}/images/{{ $.ImageName }}
+    to: /src/images/{{ $.ImageName }}
+    stageDependencies:
+      install:
+        - '**/*'
+    excludePaths:
+      - werf.inc.yaml
+
+secrets:
+- id: SOURCE_REPO
+  value: {{ $.SOURCE_REPO }}
+{{ include "secret for private go modules" . }}
+
+shell:
+  install:
+    - rm -rf /src/.git
+    - |
+      GO_PRIVATE_TOKEN="$(cat /run/secrets/GO_PRIVATE_TOKEN)"
+      git config --global credential."https://github.com".helper '!f() { echo username=gitlab-ci-token; echo "password='"${GO_PRIVATE_TOKEN}"'"; }; f'
+      git config --global url."https://github.com/deckhouse/fork/".insteadOf "https://github.com/deckhouse/3p-"
+    - git clone --depth 1 --branch v{{ include "get_oss_version_by_id" (list "drbd-utils" $) }} https://github.com/deckhouse/3p-drbd-utils.git /src/drbd-utils
+    - cd /src/drbd-utils && git submodule update --init --recursive
+    - git clone --depth 1 --branch v{{ include "get_oss_version_by_id" (list "LVM2" $) }} $(cat /run/secrets/SOURCE_REPO)/lvmteam/lvm2.git /src/lvm2
+    - rm -rf /src/lvm2/.git
+
+---
+{{- $binaries := "/drbd-utils/sbin/drbdsetup /drbd-utils/sbin/drbdmeta /usr/sbin/dmsetup" }}
+image: {{ .ModuleNamePrefix }}{{ .ImageName }}-binaries-artifact
+from: {{ index $.Images "builder/golang-alt" }}
+final: false
+
+import:
+  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
+    add: /src
+    to: /src
+    includePaths:
+      - drbd-utils
+      - lvm2
+    before: install
+
+git:
+  - add: {{ .ModuleDir }}/tools/dev_images/additional_tools/binary_replace.sh
+    to: /binary_replace.sh
+    stageDependencies:
+      beforeSetup:
+        - '**/*'
+
+shell:
+  beforeInstall:
+    - apt-get update
+    - apt-get install -y make automake pkg-config gcc libtool git curl rsync flex libkeyutils-devel udev
+  install:
+    - cd /src/drbd-utils
+    - ./autogen.sh
+    - ./configure --prefix=/ --sysconfdir=/etc --localstatedir=/var --without-manual
+    - mkdir -p .git/refs
+    - make
+    - make install DESTDIR=/drbd-utils
+    - cd /src/lvm2
+    - ./configure --prefix=/ --libdir=/lib64 --build=x86_64-linux-gnu --disable-readline --without-systemd
+    - make libdm.device-mapper
+    - make -C libdm install_device-mapper
+  beforeSetup:
+    - chmod +x /binary_replace.sh
+    - /binary_replace.sh -i "{{ $binaries }}" -o /relocate
+  setup:
+    - rsync -a /relocate/drbd-utils/ /relocate/
+    - rm -rf /relocate/drbd-utils/
+
+---
+image: {{ .ModuleNamePrefix }}{{ .ImageName }}-golang-artifact
+from: {{ index $.Images "builder/golang" }}
+final: false
+
+import:
+  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-src-artifact
+    add: /src
+    to: /src
+    excludePaths:
+      - drbd-utils
+      - lvm2
+    before: setup
+
+mount:
+{{ include "mount points for golang builds" . }}
+
+secrets:
+- id: GOPROXY
+  value: {{ .GOPROXY }}
+{{ include "secret for private go modules" . }}
+
+shell:
+  setup:
+    {{- include "auth for private go modules" . | nindent 4 }}
+    - cd /src/images/{{ $.ImageName }}
+    - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
+    - export GOOS=linux GOARCH=amd64 CGO_ENABLED=0
+    - go build -ldflags="-s -w" -o /replication-agent ./cmd/agent
+    - go build -ldflags="-s -w" -o /replication-controller ./cmd/controller
+    - go build -ldflags="-s -w" -o /drbd-helper ./cmd/drbd-helper
+    - chmod 0755 /replication-agent /replication-controller /drbd-helper
+
+---
+image: {{ .ModuleNamePrefix }}{{ .ImageName }}
+from: {{ index $.Images "base/distroless" }}
+
+git:
+{{- include "image mount points" . }}
+
+import:
+  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-binaries-artifact
+    add: /relocate
+    to: /
+    before: setup
+  - image: {{ .ModuleNamePrefix }}{{ .ImageName }}-golang-artifact
+    add: /
+    to: /
+    includePaths:
+      - replication-agent
+      - replication-controller
+      - drbd-helper
+    before: setup
+
+imageSpec:
+  config:
+    entrypoint: ["/replication-agent"]
