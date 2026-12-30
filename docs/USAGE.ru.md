@@ -79,6 +79,18 @@ spec:
       storage: 500Mi
 ```
 
+### Права на восстановление снимка с томом
+
+При восстановлении снимка неймспейса, например командой `d8 snapshot restore`, манифесты тома читаются из субресурса
+`volumesnapshots/manifests-with-data-restoration`. Он доступен субъектам с уровнем доступа `Editor` и выше в текущей
+ролевой модели, а в RBACv2 — с ролью `manager` или `admin` в неймспейсе. В Deckhouse Platform ниже 1.78 для RBACv2
+нужна явная привязка ClusterRole `d8:use:capability:module:storage-foundation:restore_readable`.
+
+`Editor` и `manager` получают только те объекты, которые могут прочитать в неймспейсе напрямую. Если в снимке есть
+другие объекты, запрос завершается с кодом `403` и перечисляет их виды. Проверка не выполняется для субъектов, которым
+разрешено скачивать манифесты снимка (`volumesnapshots/manifests-download`), например с уровнем доступа `Admin` или
+ролью `admin`.
+
 ### Поля VolumeSnapshot, добавленные модулем
 
 Модуль обслуживает CRD VolumeSnapshot с полями, которых нет в исходном CRD. Модуль `state-snapshotter` использует

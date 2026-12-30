@@ -79,6 +79,19 @@ spec:
       storage: 500Mi
 ```
 
+### Permissions to restore a snapshot with a volume
+
+When a namespace snapshot is restored, for example with `d8 snapshot restore`, the manifests of the volume are read from
+the `volumesnapshots/manifests-with-data-restoration` subresource. It is available to subjects with the `Editor` access
+level or higher in the current role model, and in RBACv2 to subjects with the `manager` or `admin` role in the
+namespace. In Deckhouse Platform earlier than 1.78, RBACv2 needs an explicit binding to the
+`d8:use:capability:module:storage-foundation:restore_readable` ClusterRole.
+
+`Editor` and `manager` receive only the objects that they can read in the namespace directly. If the snapshot contains
+other objects, the request fails with the `403` code and lists their kinds. The check is not performed for subjects that
+may download the manifests of the snapshot (`volumesnapshots/manifests-download`), for example with the `Admin` access
+level or the `admin` role.
+
 ### VolumeSnapshot fields added by the module
 
 The module serves the VolumeSnapshot CRD with fields that the upstream CRD does not have. The `state-snapshotter`

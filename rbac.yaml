@@ -279,7 +279,33 @@ resources:
   - group: populator.storage.k8s.io
     resource: volumepopulators
     noAccess: 'the registration of the populators the module ships, read by the volume data source validator; there is nothing in it for users to read or change'
+  - group: subresources.storage-foundation.deckhouse.io
+    resource: volumesnapshots/manifests-with-data-restoration
+    scope: Namespaced
+    namespace:
+      restore_readable:
+        - get
+    legacy:
+      Editor:
+        - get
+  - group: subresources.snapshot.storage.k8s.io
+    resource: volumesnapshots/manifests-with-data-restoration
+    scope: Namespaced
+    namespace:
+      restore_readable:
+        - get
+    legacy:
+      Editor:
+        - get
 capabilities:
+  namespace.restore_readable:
+    level: manager
+    title:
+      en: 'Module storage-foundation: restore volume snapshots the subject can read'
+      ru: 'Модуль storage-foundation: восстановление снимков томов, доступных субъекту для чтения'
+    description:
+      en: Read a VolumeSnapshot for restoration, if the subject can read every object in it directly.
+      ru: Чтение VolumeSnapshot для восстановления, если субъект может прочитать каждый объект в нём напрямую.
   namespace.transfer_volume_data:
     level: manager
     labels:

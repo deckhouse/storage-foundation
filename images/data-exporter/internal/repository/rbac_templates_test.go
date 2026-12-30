@@ -34,6 +34,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
@@ -60,6 +61,10 @@ const (
 	// promises and cannot be changed to suit a refactoring.
 	transferVolumeDataRoleName       = "d8:namespace-capability:storage-foundation:transfer_volume_data"
 	legacyTransferVolumeDataRoleName = "d8:use:capability:module:storage-foundation:transfer_volume_data"
+
+	// restoreReadableRoleName and legacyRestoreReadableRoleName are public names too.
+	restoreReadableRoleName       = "d8:namespace-capability:storage-foundation:restore_readable"
+	legacyRestoreReadableRoleName = "d8:use:capability:module:storage-foundation:restore_readable"
 
 	// aggregationLabelPrefix marks a role whose rules are folded into an access level of the platform,
 	// reaching every subject of that level without anyone binding the role itself.
@@ -155,6 +160,7 @@ var (
 			"d8:namespace-capability:storage-foundation:view",
 			"d8:namespace-capability:storage-foundation:edit",
 			transferVolumeDataRoleName,
+			restoreReadableRoleName,
 		},
 		transferRole:            transferVolumeDataRoleName,
 		backupAgentLabel:        backupAgentAggregationLabel,
@@ -176,6 +182,7 @@ var (
 			"d8:use:capability:module:storage-foundation:view",
 			"d8:use:capability:module:storage-foundation:edit",
 			legacyTransferVolumeDataRoleName,
+			legacyRestoreReadableRoleName,
 		},
 		transferRole:            legacyTransferVolumeDataRoleName,
 		backupAgentLabel:        legacyBackupAgentAggregationLabel,
@@ -379,6 +386,10 @@ func TestRBACv2TemplatesShipBothSchemes(t *testing.T) {
 			names := make([]string, 0, len(roles))
 			for _, role := range roles {
 				names = append(names, role.Name)
+				for label, value := range role.Labels {
+					assert.Emptyf(t, validation.IsValidLabelValue(value),
+						"%q: the API server refuses the value %q of %s", role.Name, value, label)
+				}
 
 				kind := role.Labels["rbac.deckhouse.io/kind"]
 				_, hasScope := role.Labels["rbac.deckhouse.io/scope"]
@@ -614,4 +625,78 @@ func TestNoAggregatedRoleGrantsVolumeDataTransfer(t *testing.T) {
 				"was never exercised", scheme.name)
 		})
 	}
+}
+
+// TestRestoreReadableRoleGrantsOnlyTheCheckedEndpoint pins the whole of the role that lets a
+// namespace manager read a VolumeSnapshot for restoration. The server checks the objects of the answer
+// against the caller only while the caller may not download the manifests of the same snapshot, so
+// manifests-download on any role of the manager level would turn the check off for everybody there.
+func TestRestoreReadableRoleGrantsOnlyTheCheckedEndpoint(t *testing.T) {
+	wantAxes := map[string]map[string]string{
+		restoreReadableRoleName:       {namespaceAggregationLabel: namespaceManagerLevel},
+		legacyRestoreReadableRoleName: {},
+	}
+	wantRules := []rbacv1.PolicyRule{{
+		APIGroups: []string{"subresources.storage-foundation.deckhouse.io", "subresources.snapshot.storage.k8s.io"},
+		Resources: []string{"volumesnapshots/manifests-with-data-restoration"},
+		Verbs:     []string{"get"},
+	}}
+
+	for _, scheme := range rbacSchemes {
+		t.Run(scheme.name, func(t *testing.T) {
+			name := legacyRestoreReadableRoleName
+			if scheme.newModel {
+				name = restoreReadableRoleName
+			}
+			roles := loadSchemeRoles(t, scheme)
+			role := findClusterRole(t, roles, scheme, name)
+			assert.Equal(t, wantRules, role.Rules)
+			assert.Equal(t, wantAxes[name], aggregationLabels(role, scheme))
+
+			for _, role := range roles {
+				for _, rule := range role.Rules {
+					assert.NotContainsf(t, rule.Resources, "volumesnapshots/manifests-download",
+						"%q would turn the check of the objects off", role.Name)
+				}
+			}
+		})
+	}
+}
+
+// TestEditorAccessLevelReadsVolumeSnapshotOnlyThroughTheCheckedEndpoint is the same pin for the current
+// role model. That file is not covered by the renderer above, so its one Helm include is dropped here.
+func TestEditorAccessLevelReadsVolumeSnapshotOnlyThroughTheCheckedEndpoint(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "templates/user-authz-cluster-roles.yaml"))
+	require.NoError(t, err)
+
+	const labels = `  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}`
+	reader := yaml.NewYAMLReader(bufio.NewReader(strings.NewReader(strings.ReplaceAll(string(raw), labels, ""))))
+	granted := map[string][]string{}
+	for {
+		document, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+		var role rbacv1.ClusterRole
+		require.NoError(t, yaml.Unmarshal(document, &role))
+		for _, rule := range role.Rules {
+			for _, group := range rule.APIGroups {
+				if !strings.HasPrefix(group, "subresources.") {
+					continue
+				}
+				for _, resource := range rule.Resources {
+					for _, verb := range rule.Verbs {
+						level := role.Annotations["user-authz.deckhouse.io/access-level"]
+						granted[level] = append(granted[level], verb+" "+group+"/"+resource)
+					}
+				}
+			}
+		}
+	}
+
+	assert.Equal(t, map[string][]string{"Editor": {
+		"get subresources.storage-foundation.deckhouse.io/volumesnapshots/manifests-with-data-restoration",
+		"get subresources.snapshot.storage.k8s.io/volumesnapshots/manifests-with-data-restoration",
+	}}, granted)
 }

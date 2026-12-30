@@ -1,3 +1,6 @@
 date: "2026-xx-xx"
 summary: ""
 highlights: []
+
+improvements:
+  - "A subject with the `Editor` access level or the `manager` role of a namespace can now restore a snapshot with a volume, for example with `d8 snapshot restore`, if it can read every object of the snapshot directly. Before, reading a `VolumeSnapshot` for restoration needed the `Admin` access level or the `admin` role."

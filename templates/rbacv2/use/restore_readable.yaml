@@ -1,0 +1,59 @@
+{{- if eq (include "storage-foundation.rbacv2_new_scheme" .) "true" }}
+# Read a VolumeSnapshot for restoration with no more access than the subject already has. The server
+# answers a subject without volumesnapshots/manifests-download only if it can read every object of the
+# answer directly, so this role opens nothing new. Never add manifests-download here: it turns that check off.
+#
+# The rule lives in this module and not next to the Snapshot one in state-snapshotter, so that it is rolled
+# back together with the server that does the check.
+#
+# The second group is the deprecated alias of the first one, see templates/controller/apiservice.yaml.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    heritage: deckhouse
+    module: storage-foundation
+    rbac.deckhouse.io/aggregate-to-namespace-as: manager
+    rbac.deckhouse.io/kind: capability
+    rbac.deckhouse.io/capability: "namespace-capability.storage-foundation.restore_readable"
+    rbac.deckhouse.io/scope: namespace
+  name: d8:namespace-capability:storage-foundation:restore_readable
+  annotations:
+    en.meta.deckhouse.io/title: "Module storage-foundation: restore volume snapshots the subject can read"
+    ru.meta.deckhouse.io/title: "Модуль storage-foundation: восстановление снимков томов, доступных субъекту для чтения"
+    en.meta.deckhouse.io/description: "Read a VolumeSnapshot for restoration, if the subject can read every object in it directly."
+    ru.meta.deckhouse.io/description: "Чтение VolumeSnapshot для восстановления, если субъект может прочитать каждый объект в нём напрямую."
+rules:
+  - apiGroups:
+      - subresources.storage-foundation.deckhouse.io
+      - subresources.snapshot.storage.k8s.io
+    resources:
+      - volumesnapshots/manifests-with-data-restoration
+    verbs:
+      - get
+{{- else }}
+# Read a VolumeSnapshot for restoration with no more access than the subject already has. The server
+# answers a subject without volumesnapshots/manifests-download only if it can read every object of the
+# answer directly, so this role opens nothing new. Never add manifests-download here: it turns that check off.
+#
+# The rule lives in this module and not next to the Snapshot one in state-snapshotter, so that it is rolled
+# back together with the server that does the check.
+#
+# The second group is the deprecated alias of the first one, see templates/controller/apiservice.yaml.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    heritage: deckhouse
+    module: storage-foundation
+    rbac.deckhouse.io/kind: use
+  name: d8:use:capability:module:storage-foundation:restore_readable
+rules:
+  - apiGroups:
+      - subresources.storage-foundation.deckhouse.io
+      - subresources.snapshot.storage.k8s.io
+    resources:
+      - volumesnapshots/manifests-with-data-restoration
+    verbs:
+      - get
+{{- end }}
