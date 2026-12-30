@@ -128,8 +128,12 @@ properties:
       engineSysext:
         type: object
         default: {}
-        description: "Deckhouse Engine nodes selected by label for per-node DRBD and NFSv3 system extensions, discovered by a hook."
+        description: "Deckhouse Engine NodeGroups and the nodes selected by label for per-node DRBD and NFSv3 system extensions, discovered by a hook."
         properties:
+          hasEngineNodeGroups:
+            type: boolean
+            default: false
+            description: "Whether the cluster has at least one Deckhouse Engine NodeGroup. System extensions are requested only if it does."
           drbdNodes:
             type: array
             default: []

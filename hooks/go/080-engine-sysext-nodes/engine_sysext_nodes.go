@@ -142,8 +142,11 @@ type NFSV3Node struct {
 
 // Values is published under storageFoundation.internal.engineSysext.
 type Values struct {
-	DRBDNodes  []DRBDNode  `json:"drbdNodes"`
-	NFSV3Nodes []NFSV3Node `json:"nfsv3Nodes"`
+	// HasEngineNodeGroups gates every system extension request: without a Deckhouse
+	// Engine NodeGroup node-manager has nowhere to deliver one.
+	HasEngineNodeGroups bool        `json:"hasEngineNodeGroups"`
+	DRBDNodes           []DRBDNode  `json:"drbdNodes"`
+	NFSV3Nodes          []NFSV3Node `json:"nfsv3Nodes"`
 }
 
 func isDeckhouseEngine(systemType string) bool {
@@ -164,8 +167,8 @@ func requestName(prefix, nodeName string) string {
 	return head + suffix
 }
 
-// Evaluate filters labeled nodes down to Deckhouse Engine NodeGroups and returns
-// deterministically sorted slices ready for Helm rendering.
+// Evaluate reports whether the cluster has Deckhouse Engine NodeGroups, filters
+// labeled nodes down to them and returns deterministically sorted slices ready for Helm rendering.
 func Evaluate(groups []NodeGroup, drbd []DRBDSnapshot, nfsv3 []NFSV3Snapshot) Values {
 	engineGroups := make(map[string]struct{}, len(groups))
 	for _, g := range groups {
@@ -220,8 +223,9 @@ func Evaluate(groups []NodeGroup, drbd []DRBDSnapshot, nfsv3 []NFSV3Snapshot) Va
 	})
 
 	return Values{
-		DRBDNodes:  drbdNodes,
-		NFSV3Nodes: nfsv3Nodes,
+		HasEngineNodeGroups: len(engineGroups) > 0,
+		DRBDNodes:           drbdNodes,
+		NFSV3Nodes:          nfsv3Nodes,
 	}
 }
 

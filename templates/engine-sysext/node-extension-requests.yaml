@@ -12,8 +12,15 @@
   Generic OS nodes untouched. On older Deckhouse releases that do not yet serve
   NodeGroupExtensionRequest, the template falls back to the deprecated
   cluster-wide NodeExtensionRequest format.
+
+  Nothing is requested on a cluster without Deckhouse Engine NodeGroups:
+  node-manager has nowhere to deliver a system extension there, and
+  Deckhouse 1.78 reports such a request as Degraded. The 080-engine-sysext-nodes
+  hook watches NodeGroups, so the requests appear once the first Engine group is
+  created.
 */ -}}
 {{- $extensions := list (dict "name" "iscsid" "image" "iscsidSysext") (dict "name" "multipathd" "image" "multipathdSysext") }}
+{{- if dig "internal" "engineSysext" "hasEngineNodeGroups" false .Values.storageFoundation }}
 {{- if .Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/NodeGroupExtensionRequest" }}
 {{- range $extension := $extensions }}
 ---
@@ -61,5 +68,6 @@ spec:
     repository: {{ . }}
     {{- end }}
     path: {{ $.Chart.Name }}
+{{- end }}
 {{- end }}
 {{- end }}

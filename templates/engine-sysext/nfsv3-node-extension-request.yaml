@@ -10,7 +10,9 @@
   renders one per-node NodeExtensionRequest (spec.nodeName + spec.extensions)
   per node. On older Deckhouse releases without NodeGroupExtensionRequest, the
   template falls back to the deprecated selector-based NodeExtensionRequest.
+  Nothing is requested on a cluster without Deckhouse Engine NodeGroups.
 */ -}}
+{{- if dig "internal" "engineSysext" "hasEngineNodeGroups" false .Values.storageFoundation }}
 {{- if .Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/NodeGroupExtensionRequest" }}
 {{- range $node := dig "internal" "engineSysext" "nfsv3Nodes" (list) .Values.storageFoundation }}
 ---
@@ -49,4 +51,5 @@ spec:
   nodeSelector:
     matchLabels:
       storage.deckhouse.io/csi-nfs-v3: ""
+{{- end }}
 {{- end }}

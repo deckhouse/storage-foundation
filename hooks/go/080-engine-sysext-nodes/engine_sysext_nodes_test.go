@@ -207,6 +207,7 @@ func TestEvaluateFiltersToDeckhouseEngineAndSorts(t *testing.T) {
 
 	got := Evaluate(groups, drbd, nfsv3)
 	want := Values{
+		HasEngineNodeGroups: true,
 		DRBDNodes: []DRBDNode{
 			{NodeName: "worker-a", Version: "9.2.19-flant.22", RequestName: "storage-foundation-drbd-worker-a"},
 			{NodeName: "worker-b", Version: "9.2.19-flant.22", RequestName: "storage-foundation-drbd-worker-b"},
@@ -219,6 +220,25 @@ func TestEvaluateFiltersToDeckhouseEngineAndSorts(t *testing.T) {
 
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Evaluate() =\n%+v\nwant:\n%+v", got, want)
+	}
+}
+
+func TestEvaluateHasEngineNodeGroups(t *testing.T) {
+	for name, tc := range map[string]struct {
+		groups []NodeGroup
+		want   bool
+	}{
+		"no NodeGroups":        {groups: nil, want: false},
+		"unset systemType":     {groups: []NodeGroup{{Name: "worker"}}, want: false},
+		"generic only":         {groups: []NodeGroup{{Name: "master", SystemType: "GenericOS"}, {Name: "worker", SystemType: "Mutable"}}, want: false},
+		"engine without nodes": {groups: []NodeGroup{{Name: "master"}, {Name: "engine", SystemType: "DeckhouseEngine"}}, want: true},
+		"legacy immutable":     {groups: []NodeGroup{{Name: "engine", SystemType: "Immutable"}}, want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := Evaluate(tc.groups, nil, nil).HasEngineNodeGroups; got != tc.want {
+				t.Fatalf("HasEngineNodeGroups = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

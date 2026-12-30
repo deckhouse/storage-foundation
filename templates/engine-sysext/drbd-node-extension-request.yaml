@@ -11,7 +11,8 @@
   template renders one per-node NodeExtensionRequest (spec.nodeName +
   spec.extensions) per node. On older Deckhouse releases without
   NodeGroupExtensionRequest, the template falls back to the deprecated
-  selector-based NodeExtensionRequest format.
+  selector-based NodeExtensionRequest format. Nothing is requested on a cluster
+  without Deckhouse Engine NodeGroups.
 
   A version stays in the list while any release of sds-replicated-volume that a
   cluster may run or roll back to asks for it. When sds-replicated-volume moves
@@ -29,7 +30,7 @@
   fails otherwise (images/drbd-sysext/werf.inc.yaml).
 */ -}}
 {{- $drbdVersions := list "9.2.19-flant.22" }}
-{{- if has "sds-replicated-volume" .Values.global.enabledModules }}
+{{- if and (has "sds-replicated-volume" .Values.global.enabledModules) (dig "internal" "engineSysext" "hasEngineNodeGroups" false .Values.storageFoundation) }}
 {{- if .Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/NodeGroupExtensionRequest" }}
 {{- range $node := dig "internal" "engineSysext" "drbdNodes" (list) .Values.storageFoundation }}
 {{- if has $node.version $drbdVersions }}
