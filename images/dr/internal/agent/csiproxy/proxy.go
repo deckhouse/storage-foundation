@@ -30,6 +30,8 @@ import (
 	"github.com/go-logr/logr"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	"github.com/deckhouse/storage-foundation/images/dr/internal/agent/agentapi"
 	"github.com/deckhouse/storage-foundation/images/dr/internal/agent/csiproxy/grpcpass"
@@ -88,9 +90,28 @@ func (p *Proxy) Server() *grpc.Server {
 	})
 	desc.Streams = nil
 	srv.RegisterService(&desc, p)
+	healthpb.RegisterHealthServer(srv, health.NewServer())
 	return srv
 }
 
 func Dial(socket string) (*grpc.ClientConn, error) {
 	return grpc.NewClient("unix://"+socket, grpc.WithTransportCredentials(insecure.NewCredentials()))
+}
+
+// Probe checks that the proxy answers on socket. It does not reach the driver:
+// a restart of the proxy does not help a driver that is down.
+func Probe(ctx context.Context, socket string) error {
+	conn, err := Dial(socket)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	resp, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
+	if err != nil {
+		return err
+	}
+	if resp.GetStatus() != healthpb.HealthCheckResponse_SERVING {
+		return fmt.Errorf("the proxy is %s", resp.GetStatus())
+	}
+	return nil
 }

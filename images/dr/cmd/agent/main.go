@@ -60,6 +60,10 @@ func main() {
 		runProxy(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "proxy-probe" {
+		probeProxy(os.Args[2:])
+		return
+	}
 
 	var (
 		nodeName   = flag.String("node-name", os.Getenv("NODE_NAME"), "name of this node")

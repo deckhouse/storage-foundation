@@ -17,7 +17,9 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"flag"
+	"fmt"
 	"os"
 	"time"
 
@@ -66,5 +68,24 @@ func runProxy(args []string) {
 		case <-ctx.Done():
 		case <-time.After(2 * time.Second):
 		}
+	}
+}
+
+// probeProxy is the liveness probe of the replicator container.
+func probeProxy(args []string) {
+	fs := flag.NewFlagSet("proxy-probe", flag.ExitOnError)
+	socket := fs.String("socket", "", "socket the proxy listens on")
+	timeout := fs.Duration("timeout", 3*time.Second, "how long to wait for the answer")
+	_ = fs.Parse(args)
+	if *socket == "" {
+		fmt.Fprintln(os.Stderr, "the probe needs --socket")
+		os.Exit(1)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	err := csiproxy.Probe(ctx, *socket)
+	cancel()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "probing the proxy:", err)
+		os.Exit(1)
 	}
 }

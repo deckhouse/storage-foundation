@@ -459,3 +459,31 @@ func serveAgent(t *testing.T, e *env) agentapi.Agent {
 	}
 	return agentapi.NewClient(socket)
 }
+
+func TestTheProbeChecksTheProxyAndNotTheDriver(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "p.sock")
+	conn, err := Dial(filepath.Join(dir, "driver.sock"))
+	must(t, err)
+	defer conn.Close()
+
+	probe := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		return Probe(ctx, socket)
+	}
+	if probe() == nil {
+		t.Fatal("the probe passed without a proxy")
+	}
+
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
+	must(t, err)
+	srv := (&Proxy{Driver: conn, Log: logr.Discard()}).Server()
+	go func() { _ = srv.Serve(l) }()
+	must(t, probe())
+
+	srv.Stop()
+	if probe() == nil {
+		t.Fatal("the probe passed after the proxy stopped")
+	}
+}
