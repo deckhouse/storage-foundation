@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/deckhouse/sds-common-lib v0.32.3
-	github.com/deckhouse/sds-node-configurator/api v0.6.0
+	github.com/deckhouse/sds-node-configurator/api v0.9.0
 	github.com/deckhouse/sds-replicated-volume/images/agent v0.0.0-20261222233049-856a0f853c73
 	github.com/deckhouse/storage-foundation/api/status v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/storage-foundation/images/storage-status-common v0.0.0-00010101000000-000000000000
